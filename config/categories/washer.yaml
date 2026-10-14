@@ -1,0 +1,122 @@
+# ============================================================
+# 品类配置 · 洗衣机
+# ⚠️ 型号正则为初稿，需用真实型号核实修正。
+# ============================================================
+
+id: washer
+name: 洗衣机
+display_name: 洗衣机
+aliases:
+  - 全自动洗衣机
+  - 滚筒洗衣机
+  - 波轮洗衣机
+  - 洗烘一体机
+  - Washing Machine
+
+compare_group: white_goods
+
+context_hints:
+  - 洗衣机
+  - 滚筒
+  - 波轮
+  - 洗烘
+  - 烘干
+  - 洗涤
+  - 脱水
+  - 公斤
+  - 洗衣
+
+# ---------- 型号识别 ----------
+# ⚠️ 2026-10-13 用真实型号重写（数据来源：官网 sitemap 的 43 个洗衣机页 slug）。
+#    真实形态：类型字母 + 容量三位 + 系列字母 + 数字 + 可选 -后缀
+#      G100P12-HDI / B100P7-DP / H100C6 / G160Q10-HDY
+model_patterns:
+  - name: tcl_washer_series
+    description: 类型字母(GBHT/GH) + 容量三位 + 系列 + 可选 -后缀（G100P12-HDI、B100P7DP、H100C6、GH200P10、T10）
+    regex: '(?<![0-9A-Za-z])((?:GH|GB)\d{3}[A-Z]{1,2}\d{0,3}[A-Z0-9]{0,3}|[GBHT]\d{2,3}[A-Z]{0,2}\d{0,3}[A-Z0-9]{0,3})(?:-([A-Z]{2,4}))?(?![0-9A-Za-z])'
+    normalize_order: [1, 2]
+    examples: ["G100P12-HDI", "B100P7DP", "H100C6", "G160Q10-HDY", "GH200P10", "T10"]
+  - name: tcl_washer_gb
+    description: 国标型号 XQG/XQB/XQS + 容量（XQG100-P600）
+    regex: '(?<![0-9A-Za-z])(XQG|XQB|XQS)-?(\d{2,3})(?:-([A-Za-z0-9]+))?(?![0-9A-Za-z])'
+    normalize_order: [1, 2, 3]
+    examples: ["XQG100-P600", "XQB80-1234", "XQS90"]
+
+quantity_hints:
+  - kg
+  - 公斤
+
+parameters:
+  - key: capacity
+    name: 洗涤容量
+    value_type: number
+    unit: kg
+    normalized_unit: kg
+    aliases: [容量, 洗涤容量, 洗衣容量, 额定容量]
+    required: true
+    comparable: true
+
+  - key: washer_type
+    name: 类型
+    value_type: enum
+    allowed_values: ["滚筒", "波轮", "洗烘一体"]
+    aliases: [类型, 型式, 方式]
+    required: true
+    comparable: true
+
+  - key: motor_type
+    name: 电机类型
+    value_type: enum
+    allowed_values: ["DD直驱", "BLDC变频", "普通电机", "直驱变频"]
+    aliases: [电机, 电机类型, 驱动方式]
+    comparable: true
+
+  - key: spin_speed
+    name: 脱水转速
+    value_type: number
+    unit: rpm
+    normalized_unit: rpm
+    aliases: [转速, 脱水转速, 最高转速]
+    comparable: true
+
+  - key: energy_level
+    name: 能效等级
+    value_type: enum
+    allowed_values: ["一级", "二级", "三级"]
+    aliases: [能效等级, 能效]
+    comparable: true
+
+  - key: water_level
+    name: 水效等级
+    value_type: enum
+    allowed_values: ["一级", "二级", "三级"]
+    aliases: [水效等级, 水效]
+    comparable: true
+
+  - key: drying_capacity
+    name: 烘干容量
+    value_type: number
+    unit: kg
+    normalized_unit: kg
+    aliases: [烘干容量, 干衣容量]
+    comparable: true
+
+  - key: noise_level
+    name: 噪音
+    value_type: number
+    unit: dB
+    normalized_unit: db
+    aliases: [噪音, 噪声, 洗涤噪音]
+    comparable: true
+
+  - key: sterilization
+    name: 除菌方式
+    value_type: text
+    aliases: [除菌, 消毒, 除菌方式, 杀菌]
+    comparable: true
+
+  - key: dimensions
+    name: 外形尺寸
+    value_type: text
+    aliases: [尺寸, 外形尺寸, 产品尺寸]
+    comparable: false

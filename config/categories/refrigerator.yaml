@@ -1,0 +1,122 @@
+# ============================================================
+# 品类配置 · 冰箱
+# ⚠️ 型号正则为初稿，需用真实型号核实修正。
+# ============================================================
+
+id: refrigerator
+name: 冰箱
+display_name: 冰箱
+aliases:
+  - 电冰箱
+  - 冷藏冷冻箱
+  - 冰柜
+  - Refrigerator
+
+compare_group: white_goods
+
+context_hints:
+  - 冰箱
+  - 电冰箱
+  - 冷藏
+  - 冷冻
+  - 对开门
+  - 十字门
+  - 门体
+  - 风冷
+  - 直冷
+  - 养鲜
+
+# ---------- 型号识别 ----------
+# ⚠️ 2026-10-13 用真实型号重写（数据来源：官网 sitemap 的 47 个冰箱页 slug）。
+#    真实有两套：① 国标 BCD-xxx  ② 官网营销名 R{容积}{系列} / [CPQ]{系列}
+model_patterns:
+  - name: tcl_fridge_r_series
+    description: 营销主名：R + 容积 + 系列字母数字 + 可选后缀（R491P8-U、R551P10-SS、R456P12UQB）
+    regex: '(?<![0-9A-Za-z])(R\d{3}[A-Z]\d{1,2}[A-Z0-9]{0,4})(?:-([A-Z]{1,3}))?(?![0-9A-Za-z])'
+    normalize_order: [1, 2]
+    examples: ["R491P8-U", "R551P10-SS", "R456P12UQB", "R441Q2-D", "R410S1U", "R410P8D1"]
+  - name: tcl_fridge_cpq_series
+    description: 系列名：C/P/Q + 两位数字 + 可选字母后缀（C10-SS、P10-B、Q10SS）
+    regex: '(?<![0-9A-Za-z])([CPQ]\d{2})([A-Z]{1,4})?(?:-([A-Z]{1,3}))?(?![0-9A-Za-z])'
+    normalize_order: [1, 2, 3]
+    examples: ["C10-SS", "P10-B", "Q10SS"]
+  - name: tcl_fridge_gb
+    description: 国标型号 BCD/BC + 容积（BCD-646WPJD）
+    regex: '(?<![0-9A-Za-z])(BCD|BC)-?(\d{2,3})([A-Z]{0,6})(?![0-9A-Za-z])'
+    normalize_order: [1, 2, 3]
+    examples: ["BCD-646WPJD", "BCD-518WEPF"]
+  - name: tcl_fridge_size_series
+    description: 容积 + 系列（260P6C）
+    regex: '(?<![0-9A-Za-z])(\d{3})([A-Z]\d[A-Z])(?![0-9A-Za-z])'
+    normalize_order: [1, 2]
+    examples: ["260P6C", "262P6B"]
+
+quantity_hints:
+  - L
+  - 升
+
+parameters:
+  - key: total_volume
+    name: 总容积
+    value_type: number
+    unit: L
+    normalized_unit: l
+    aliases: [总容积, 容积, 容量, 总容量]
+    required: true
+    comparable: true
+
+  - key: door_structure
+    name: 门体结构
+    value_type: enum
+    allowed_values: ["单门", "双门", "三门", "对开门", "十字对开门", "多门"]
+    aliases: [门体, 门体结构, 开门方式, 门数]
+    required: true
+    comparable: true
+
+  - key: cooling_type
+    name: 制冷方式
+    value_type: enum
+    allowed_values: ["直冷", "风冷", "混冷"]
+    aliases: [制冷方式, 风冷, 直冷]
+    comparable: true
+
+  - key: energy_level
+    name: 能效等级
+    value_type: enum
+    allowed_values: ["一级", "二级", "三级"]
+    aliases: [能效等级, 能效]
+    comparable: true
+
+  - key: inverter
+    name: 变频/定频
+    value_type: enum
+    allowed_values: ["变频", "定频"]
+    aliases: [变频, 定频]
+    comparable: true
+
+  - key: fresh_keeping
+    name: 保鲜技术
+    value_type: text
+    aliases: [保鲜, 保鲜技术, 养鲜]
+    comparable: true
+
+  - key: noise_level
+    name: 噪音
+    value_type: number
+    unit: dB
+    normalized_unit: db
+    aliases: [噪音, 噪声, 运行噪音]
+    comparable: true
+
+  - key: dimensions
+    name: 外形尺寸
+    value_type: text
+    aliases: [尺寸, 外形尺寸, 产品尺寸]
+    comparable: false
+
+  - key: defrost
+    name: 除霜方式
+    value_type: enum
+    allowed_values: ["手动除霜", "自动除霜"]
+    aliases: [除霜, 除霜方式]
+    comparable: false

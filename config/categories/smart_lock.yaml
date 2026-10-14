@@ -1,0 +1,106 @@
+# ============================================================
+# 品类配置 · 智能门锁
+# ⚠️ 型号正则为初稿，需用真实型号核实修正。
+# ============================================================
+
+id: smart_lock
+name: 智能门锁
+display_name: 智能门锁
+aliases:
+  - 智能锁
+  - 指纹锁
+  - 电子锁
+  - 密码锁
+  - Smart Lock
+
+compare_group: security
+
+context_hints:
+  - 智能门锁
+  - 智能锁
+  - 门锁
+  - 指纹锁
+  - 锁芯
+  - 开锁
+  - 指纹
+  - 人脸识别
+  - 防撬
+  - 门厚
+
+# ---------- 型号识别 ----------
+# ⚠️ 2026-10-13 用真实型号重写（数据来源：官网 sitemap 的 17 个门锁页 slug）。
+#
+# 🔴 重要发现：门锁型号（C10 / X9 / X10 / P10）与电视型号（C11 / X11 / C12）
+#    形态**完全同形**，纯正则在原理上无法区分。
+#    正则只做候选召回，品类判定必须靠 context_hints + URL 分区。
+model_patterns:
+  - name: tcl_lock_series
+    description: 系列字母(含 J) + 1~2 位数字 + 可选字母/后缀（C10、X9S、K7G-PLUS、J11PRO、K11D-ULTRA）
+    regex: '(?<![0-9A-Za-z])([JKXPQC]\d{1,2}[A-Z]{0,6})(?:-(PLUS|ULTRA|PRO|MAX))?(?![0-9A-Za-z])'
+    normalize_order: [1, 2]
+    examples: ["C10", "X9S", "K6FS", "K7G-PLUS", "K11D-ULTRA", "J11PRO", "K7GPLUS"]
+
+quantity_hints:
+  - 个月
+  - mAh
+
+parameters:
+  - key: unlock_methods
+    name: 解锁方式
+    value_type: text
+    aliases: [解锁方式, 开锁方式, 开门方式, 识别方式]
+    required: true
+    comparable: true
+
+  - key: security_level
+    name: 安全等级
+    value_type: enum
+    allowed_values: ["A级", "B级", "C级", "超B级"]
+    aliases: [安全等级, 锁芯等级, 防盗等级]
+    required: true
+    comparable: true
+
+  - key: recognition_tech
+    name: 识别技术
+    value_type: enum
+    allowed_values: ["指纹", "人脸", "指静脉", "指纹+人脸", "3D人脸"]
+    aliases: [识别技术, 生物识别, 指纹技术]
+    comparable: true
+
+  - key: connectivity
+    name: 联网协议
+    value_type: text
+    aliases: [联网, 协议, 无线连接, WiFi, 蓝牙]
+    comparable: true
+
+  - key: battery_life
+    name: 续航
+    value_type: number
+    unit: 个月
+    normalized_unit: month
+    aliases: [续航, 电池寿命, 待机时间, 电池续航]
+    comparable: true
+
+  - key: material
+    name: 材质
+    value_type: text
+    aliases: [材质, 面板材质, 外壳材质]
+    comparable: false
+
+  - key: anti_pry
+    name: 防撬报警
+    value_type: boolean
+    aliases: [防撬, 防撬报警, 撬锁报警]
+    comparable: true
+
+  - key: door_thickness
+    name: 适配门厚
+    value_type: text
+    aliases: [门厚, 适配门厚, 适用门厚]
+    comparable: false
+
+  - key: emergency_power
+    name: 应急供电
+    value_type: text
+    aliases: [应急供电, 应急电源, 应急充电]
+    comparable: false

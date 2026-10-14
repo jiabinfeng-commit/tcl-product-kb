@@ -1,0 +1,137 @@
+# ============================================================
+# 品类配置 · 空调
+# ⚠️ 型号正则为初稿，需用真实型号核实修正。
+# ============================================================
+
+id: air_conditioner
+name: 空调
+display_name: 空调
+aliases:
+  - 空调器
+  - 冷暖空调
+  - 挂机
+  - 柜机
+  - 中央空调
+  - Air Conditioner
+
+compare_group: climate          # 与「冰箱」「洗衣机」不同组——参数维度差异大
+
+context_hints:
+  - 空调
+  - 挂机
+  - 柜机
+  - 中央空调
+  - 新风
+  - 匹数
+  - 变频
+  - 制冷
+  - 制热
+  - 冷媒
+
+# ---------- 型号识别 ----------
+# ⚠️ 2026-10-13 用真实型号重写（数据来源：官网 sitemap 的 62 个空调页 slug）。
+#    真实有两套：① 国标 KFR/KRF + 匹数两位 + 机型 + 后缀
+#                ② 营销简称 匹数+机型 + 系列（35GW-YP7CAB1）
+model_patterns:
+  - name: tcl_ac_gb
+    description: 国标型号 KFR/KRF + 匹数 + 机型(GW/LW/QW/TW) + 可选后缀段（KFR-35GW/NhAa1B、KRF-35GW-YC7CA-B1、KFR-120QW-AF1ZA-D1S）
+    regex: '(?<![0-9A-Za-z])(KFRd?|KRF)-?(\d{2,3})(GW|LW|QW|TW)((?:[-/][A-Za-z0-9]+){0,3})'
+    normalize_order: [1, 2, 3, 4]
+    examples: ["KFR-35GW/NhAa1B", "KRF-35GW-YC7CA-B1", "KFR-120QW-AF1ZA-D1S", "KFR-72LW"]
+  - name: tcl_ac_marketing
+    description: 营销简称：匹数 + 机型 + -系列串（35GW-YP7CAB1、72LW-YP7CAB1）
+    regex: '(?<![0-9A-Za-z])(\d{2,3})(GW|LW|QW)-([A-Z0-9]{4,})(?![0-9A-Za-z])'
+    normalize_order: [1, 2, 3]
+    examples: ["35GW-YP7CAB1", "72LW-YP7CAB1"]
+  - name: tcl_ac_family
+    description: 产品家族名（小蓝翼 XLY-P7-ULTRA）
+    regex: '(?:XLY|TMV)-?([A-Z0-9]+(?:-[A-Z0-9]+)*)'
+    normalize_order: [1]
+    examples: ["XLY-P7-ULTRA", "TMV6"]
+
+quantity_hints:
+  - 匹
+  - 平方米
+  - ㎡
+
+parameters:
+  - key: cooling_capacity
+    name: 匹数
+    value_type: number
+    unit: 匹
+    normalized_unit: hp
+    aliases: [匹数, 匹, 制冷量对应匹数, 大小]
+    required: true
+    comparable: true
+
+  - key: cooling_capacity_w
+    name: 制冷量
+    value_type: number
+    unit: W
+    normalized_unit: w
+    aliases: [制冷量, 额定制冷量]
+    comparable: true
+
+  - key: energy_level
+    name: 能效等级
+    value_type: enum
+    allowed_values: ["一级", "二级", "三级", "四级", "五级"]
+    aliases: [能效等级, 能效, 能效比等级]
+    required: true
+    comparable: true
+
+  - key: apf
+    name: APF 值
+    value_type: number
+    dimensionless: true          # 无量纲比值，必须显式声明
+    aliases: [APF, 全年能源消耗效率, 能效比]
+    comparable: true
+
+  - key: ac_type
+    name: 类型
+    value_type: enum
+    allowed_values: ["挂机", "柜机", "中央空调", "移动空调"]
+    aliases: [类型, 形式, 机型]
+    comparable: true
+
+  - key: inverter
+    name: 变频/定频
+    value_type: enum
+    allowed_values: ["变频", "定频", "全直流变频"]
+    aliases: [变频, 定频, 变频技术]
+    comparable: true
+
+  - key: applicable_area
+    name: 适用面积
+    value_type: number
+    unit: ㎡
+    normalized_unit: m2
+    aliases: [适用面积, 适用房间面积, 建议面积]
+    comparable: true
+
+  - key: noise_level
+    name: 噪音
+    value_type: number
+    unit: dB
+    normalized_unit: db
+    aliases: [噪音, 噪声, 运行噪音, 室内机噪音]
+    comparable: true
+
+  - key: refrigerant
+    name: 冷媒
+    value_type: text
+    aliases: [冷媒, 制冷剂, 雪种]
+    comparable: false
+
+  - key: heating
+    name: 冷暖类型
+    value_type: enum
+    allowed_values: ["单冷", "冷暖"]
+    aliases: [冷暖, 单冷, 冷暖类型]
+    comparable: true
+
+  - key: fresh_air
+    name: 新风功能
+    value_type: boolean
+    aliases: [新风, 新风机, 新风功能]
+    comparable: true

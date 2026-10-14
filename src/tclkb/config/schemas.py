@@ -1,0 +1,288 @@
+"""
+配置的「数据模型」与「校验规则」。
+
+为什么需要这个文件？
+-------------------
+配置文件（YAML）是纯文本，写错了没人拦你：
+    - 把 value_type 写成 "Number"（大写）→ 运行时才发现
+    - 漏了 required 字段           → 跑到一半才崩
+    - 参数 key 重复                → 静默覆盖，莫名其妙
+
+用 Pydantic 定义 schema 后，**加载配置的那一刻**就会校验：
+    配置写错 = 启动就报错，且告诉你是哪一行哪个字段。
+
+这就是工程和脚本的区别：错误要早暴露，而且要有指向性。
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+# ============================================================
+# 枚举
+# ============================================================
+
+class ValueType(str, Enum):
+    """参数值的类型。决定后续怎么归一化、怎么存、怎么比。"""
+
+    NUMBER = "number"      # 连续数值，可带单位（120Hz、518L）
+    INTEGER = "integer"    # 整数（背光分区数）
+    ENUM = "enum"          # 有限取值（一级能效、4K）
+    BOOLEAN = "boolean"    # 有/无（是否支持 VRR）
+    TEXT = "text"          # 自由文本（接口列表、面板类型）
+
+
+# ============================================================
+# 型号识别规则
+# ============================================================
+
+class ModelPattern(BaseModel):
+    """一条型号识别规则。用正则从非结构化文本里捞候选型号。"""
+
+    name: str = Field(..., min_length=2)
+    description: str = ""
+    regex: str = Field(..., min_length=2)
+    normalize_order: list[int] = Field(
+        default_factory=list,
+        description="按此顺序拼接正则的捕获组，得到归一化型号。空则用第 1 组。",
+    )
+    size_group: int = Field(
+        0,
+        description=(
+            "捕获组序号：该组是「尺寸」而非型号的一部分，需单独取出。"
+            "为什么需要：TCL 官网 URL 是 /tvs/85-inch-c11 而面包屑是 C11，"
+            "说明 C11 是型号、85 是尺寸。若把 85 算进型号，"
+            "`85C11` 与 `C11` 会成为两个产品，参数查询直接失效。"
+        ),
+    )
+    examples: list[str] = Field(default_factory=list)
+    caveat: str = Field("", description="已知局限，提醒接入真实数据时要收紧")
+
+    @field_validator("regex")
+    @classmethod
+    def _regex_must_compile(cls, v: str) -> str:
+        # 正则在加载时就编译一次。非法正则 = 启动报错，不留到抽取时炸。
+        import re
+
+        try:
+            re.compile(v)
+        except re.error as e:
+            raise ValueError(f"正则无法编译: {e}") from e
+        return v
+
+    @model_validator(mode="after")
+    def _size_group_not_in_order(self) -> "ModelPattern":
+        if self.size_group and self.size_group in self.normalize_order:
+            raise ValueError(
+                f"size_group={self.size_group} 不该出现在 normalize_order 里"
+                f"（尺寸不参与型号身份）"
+            )
+        return self
+
+    @field_validator("examples")
+    @classmethod
+    def _examples_should_match(cls, v: list[str], info: Any) -> list[str]:
+        """自检：examples 必须能被自己的正则匹配到。
+
+        这是一个很便宜但很值的一致性检查 —— 它能在配置阶段就发现
+        「写的示例和写的正则对不上」这种低级错误。
+        """
+        regex = info.data.get("regex")
+        if not regex or not v:
+            return v
+        import re
+
+        compiled = re.compile(regex)
+        bad = [ex for ex in v if not compiled.search(ex)]
+        if bad:
+            raise ValueError(f"examples 与 regex 不匹配: {bad}")
+        return v
+
+
+# ============================================================
+# 参数维度
+# ============================================================
+
+class ParameterDef(BaseModel):
+    """一个参数维度的定义。品类之间靠这个结构「统一描述、各自取值」。"""
+
+    key: str = Field(..., pattern=r"^[a-z][a-z0-9_]*$",
+                     description="稳定标识，代码里用它，不用中文名")
+    name: str = Field(..., min_length=1, description="展示名，中文")
+    value_type: ValueType
+    unit: str = Field("", description="原始单位（如「英寸」）")
+    normalized_unit: str = Field("", description="归一化单位（如 inch）")
+    dimensionless: bool = Field(
+        False,
+        description="无量纲数值（如 APF 能效比）。显式声明，避免和「忘了写单位」混淆",
+    )
+    aliases: list[str] = Field(default_factory=list, description="文本里可能的叫法")
+    allowed_values: list[str] = Field(default_factory=list, description="enum 类型的取值域")
+    required: bool = False
+    comparable: bool = Field(True, description="是否参与跨产品参数对比")
+
+    @model_validator(mode="after")
+    def _check_consistency(self) -> "ParameterDef":
+        if self.value_type is ValueType.ENUM and not self.allowed_values:
+            raise ValueError(f"参数 {self.key}: enum 类型必须给 allowed_values")
+        if self.value_type is not ValueType.ENUM and self.allowed_values:
+            raise ValueError(f"参数 {self.key}: 只有 enum 类型才该有 allowed_values")
+
+        if self.value_type in (ValueType.NUMBER, ValueType.INTEGER):
+            if self.dimensionless:
+                # 显式声明无量纲：不该有单位，避免自相矛盾
+                if self.unit or self.normalized_unit:
+                    raise ValueError(
+                        f"参数 {self.key}: 声明了 dimensionless 就不该再给 unit/normalized_unit"
+                    )
+            else:
+                # 有量纲的数值：必须给单位，否则不同写法无法换算比较
+                if not self.unit or not self.normalized_unit:
+                    raise ValueError(
+                        f"参数 {self.key}: 数值型必须给 unit 和 normalized_unit；"
+                        f"确实无量纲就显式写 dimensionless: true"
+                    )
+        return self
+
+
+# ============================================================
+# 品类
+# ============================================================
+
+class CategoryDef(BaseModel):
+    """一个品类的完整定义。加品类 = 加一份这个结构的 YAML。"""
+
+    id: str = Field(..., pattern=r"^[a-z][a-z0-9_]*$")
+    name: str = Field(..., min_length=1)
+    display_name: str = ""
+    aliases: list[str] = Field(default_factory=list)
+    compare_group: str = Field("", description="同组品类可做参数对比")
+    model_patterns: list[ModelPattern] = Field(default_factory=list)
+    quantity_hints: list[str] = Field(default_factory=list)
+
+    # ★ Step 2 新增：上下文线索
+    #
+    # 为什么需要它？—— Step 2 用真实数据验证后发现：
+    #   门锁的 C10/X9  与  电视的 C11/X11  形态完全相同，
+    #   纯靠型号正则**在原理上不可能**区分品类。
+    #
+    # 所以正则只负责「召回候选」，品类判定必须靠上下文。
+    # 这里的词就是上下文证据，优先级从高到低：
+    #   ① URL 分区（/tvs/… 最可靠，由 sitemap 决定，不在这里配）
+    #   ② 文本里的品类词（本字段）
+    #   ③ 参数名线索（参数识别命中哪些维度的参数）
+    context_hints: list[str] = Field(
+        default_factory=list,
+        description="文本中出现这些词时，倾向判定为本品类（用于型号同形时的消歧）",
+    )
+
+    parameters: list[ParameterDef] = Field(...)
+
+    @model_validator(mode="after")
+    def _check_category(self) -> "CategoryDef":
+        if not self.parameters:
+            raise ValueError(f"品类 {self.id}: 至少要定义 1 个参数")
+
+        # 参数 key 不能重复 —— 否则会静默覆盖
+        seen: dict[str, int] = {}
+        for p in self.parameters:
+            seen[p.key] = seen.get(p.key, 0) + 1
+        dup = [k for k, c in seen.items() if c > 1]
+        if dup:
+            raise ValueError(f"品类 {self.id}: 参数 key 重复 {dup}")
+
+        # key 不能和别名撞（别名是给文本匹配用的，撞了会产生歧义）
+        keys = {p.key for p in self.parameters}
+        alias_all = [a for p in self.parameters for a in p.aliases]
+        overlap = keys & set(alias_all)
+        if overlap:
+            raise ValueError(f"品类 {self.id}: 参数 key 与别名冲突 {overlap}")
+
+        return self
+
+    # ---------- 便捷访问 ----------
+
+    @property
+    def all_names(self) -> list[str]:
+        """品类名 + 所有别名，用于从文本里匹配品类。"""
+        return [self.name, *self.aliases]
+
+    @property
+    def comparable_keys(self) -> list[str]:
+        return [p.key for p in self.parameters if p.comparable]
+
+    def get_parameter(self, key: str) -> ParameterDef | None:
+        return next((p for p in self.parameters if p.key == key), None)
+
+    def match_alias(self, text: str) -> str | None:
+        """在文本里找参数别名，命中则返回对应 param key。
+
+        注意：这里用「最长别名优先」——否则 "屏幕尺寸" 会被 "屏幕" 抢先匹配。
+        这个细节很容易被忽略，但它是「抽不准」的常见原因之一。
+        """
+        hits: list[tuple[int, str]] = []
+        for p in self.parameters:
+            for a in p.aliases:
+                if a in text:
+                    hits.append((len(a), p.key))
+        if not hits:
+            return None
+        hits.sort(reverse=True)
+        return hits[0][1]
+
+
+# ============================================================
+# 全局设置
+# ============================================================
+
+class StorageConfig(BaseModel):
+    postgres: dict[str, Any] = Field(default_factory=dict)
+    milvus: dict[str, Any] = Field(default_factory=dict)
+
+
+class ModelConfig(BaseModel):
+    name: str
+    local_path: str = ""
+    device: Literal["auto", "cpu", "mps", "cuda"] = "auto"
+
+
+class ModelsConfig(BaseModel):
+    embedding: ModelConfig
+    ner: ModelConfig
+    generator: ModelConfig
+
+
+class RetrievalConfig(BaseModel):
+    bm25_top_k: int = Field(20, ge=1)
+    vector_top_k: int = Field(20, ge=1)
+    fusion: Literal["rrf"] = "rrf"
+    rrf_k: int = Field(60, ge=1)
+    rerank_top_k: int = Field(5, ge=1)
+    min_relevance_score: float = Field(0.35, ge=0.0, le=1.0)
+
+
+class ChunkingConfig(BaseModel):
+    strategy: Literal["structure_aware", "fixed", "semantic"] = "structure_aware"
+    chunk_size: int = Field(512, ge=64)
+    chunk_overlap: int = Field(64, ge=0)
+
+    @model_validator(mode="after")
+    def _overlap_must_be_smaller(self) -> "ChunkingConfig":
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError("chunk_overlap 必须小于 chunk_size，否则切块会死循环")
+        return self
+
+
+class Settings(BaseModel):
+    project: dict[str, Any] = Field(default_factory=dict)
+    categories_dir: str = "config/categories"
+    paths: dict[str, str] = Field(default_factory=dict)
+    storage: StorageConfig = Field(default_factory=StorageConfig)
+    models: ModelsConfig
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
+    chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
+    runtime: dict[str, Any] = Field(default_factory=dict)

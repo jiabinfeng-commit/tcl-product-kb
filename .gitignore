@@ -1,0 +1,78 @@
+# ============================================================
+# .gitignore
+# ------------------------------------------------------------
+# 原则：仓库只放「代码 + 配置 + 文档」。
+#      数据一律不入库，理由见下。
+# ============================================================
+
+# ---------- 数据目录（最重要）----------
+# 为什么整个 data/ 都不入库：
+#   ① 体积：实测 732MB，其中单文件最大 44MB（说明书 PDF）
+#      GitHub 单文件硬上限 100MB，仓库建议 < 1GB —— 推上去要出事
+#   ② 版权：data/raw/manuals/ 里是 TCL 官方说明书 PDF，
+#      属于第三方内容，不适合放进公开仓库
+#   ③ 可复现：所有数据都能用 scripts/ 里的脚本重新拉取
+#      （step2b 拉索引 → step2c 抽样 → step2d 构建语料）
+# 目录结构用 .gitkeep 保留，见 data/README.md
+#    ⚠️ git 的一个坑：写 `/data/raw/` 会把**目录本身**排除，
+#      之后 `!` 再也救不回里面的文件（git 不允许穿透被排除的目录）。
+#      必须写成 `/data/raw/*` —— 只排除**内容**，目录本身保留，
+#      这样 `!...gitkeep` 才能生效。
+/data/raw/*
+/data/parsed/*
+/data/extracted/*
+/data/eval/*
+#    保留目录结构（用 .gitkeep 占位，否则空目录不会进 git）
+!/data/raw/.gitkeep
+!/data/parsed/.gitkeep
+!/data/extracted/.gitkeep
+!/data/eval/.gitkeep
+!/data/README.md
+
+# ---------- 安全网：任何 PDF 都不许进库 ----------
+*.pdf
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# ---------- 虚拟环境 ----------
+# 本项目的依赖装在隔离 venv 里（见 docs/02 E1，base 是 Python 3.14 装不上包）
+.venv/
+venv/
+env/
+ENV/
+
+# ---------- IDE ----------
+.idea/
+.vscode/
+*.iml
+*.swp
+
+# ---------- 系统 ----------
+.DS_Store
+Thumbs.db
+
+# ---------- 日志与临时文件 ----------
+*.log
+*.tmp
+*.bak
+~$*
+
+# ---------- 密钥与凭据（务必不要提交）----------
+.env
+*.pem
+*.key
+secrets.yaml
+
+# ---------- 模型权重（体积大，走 ModelScope 拉）----------
+models/**/*.bin
+models/**/*.safetensors
+models/**/*.pt
