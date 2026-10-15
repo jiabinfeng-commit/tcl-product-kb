@@ -68,14 +68,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_documents_checksum ON documents(checksum)
 -- ------------------------------------------------------------
 -- 4. 产品（型号是主键级别的存在）
 -- ------------------------------------------------------------
+-- ------------------------------------------------------------
+-- 型号采用【两级粒度】——这是修过的一个设计错误，别再回到单级
+-- ------------------------------------------------------------
+--   series           = 系列，如 C11            → 回答「C11 系列有哪些型号」
+--   model_normalized = 完整型号（尺寸+系列），如 85C11  → 参数查询的唯一键
+--
+-- ❌ 错误做法（早期版本）：把尺寸剥掉，只用 series 当键。
+--    后果：55C11 与 85C11 塌缩成同一个产品。
+--    但两者参数不同（背光分区数/功耗/尺寸参数都不一样），
+--    于是「查 55C11 的分区数」会返回 85C11 的值 —— 而且看起来完全正常。
+--
+-- ⚠️ 注意：尺寸并不总是型号的一部分。电视/显示器的型号是「尺寸+系列」结构，
+--    但冰箱 BCD-182KZ50、洗衣机 G100T9-D、门锁 K7G 的型号本身就是完整的。
+--    所以 series 只在「型号里含尺寸」的品类上有意义，其他品类 series 留空。
 CREATE TABLE IF NOT EXISTS products (
     id                BIGSERIAL PRIMARY KEY,
     category_id       TEXT NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
-    model             TEXT NOT NULL,             -- 文档里的原始写法
-    -- model_normalized 是去重与匹配的依据。原始写法可能有多种
-    -- （"55C655" / "TCL 55C655" / "55C655 Pro"），归一化后统一。
-    model_normalized  TEXT NOT NULL,
-    series            TEXT,
+    model             TEXT NOT NULL,             -- 文档里的原始写法（保真，用于展示）
+    model_normalized  TEXT NOT NULL,             -- 完整型号（尺寸+系列）＝查询键
+    series            TEXT,                      -- 系列（扣掉尺寸）；无尺寸概念时留空
+    size_hint         TEXT,                      -- 尺寸（如 85）；同上
     brand             TEXT DEFAULT 'TCL',
     status            TEXT NOT NULL DEFAULT 'on_sale',  -- on_sale|discontinued|upcoming
     release_date      DATE,
@@ -88,6 +101,9 @@ CREATE TABLE IF NOT EXISTS products (
 
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
 CREATE INDEX IF NOT EXISTS idx_products_model_norm ON products(model_normalized);
+-- 支持「某系列有哪些型号」这类聚合查询（如「C11 系列都有哪些尺寸」）
+CREATE INDEX IF NOT EXISTS idx_products_series ON products(category_id, series)
+    WHERE series IS NOT NULL;
 -- 支持「型号模糊搜索」（用户可能只记得一半型号）
 CREATE INDEX IF NOT EXISTS idx_products_model_trgm ON products
     USING gin (model_normalized gin_trgm_ops);

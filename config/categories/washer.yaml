@@ -30,7 +30,21 @@ context_hints:
 # ⚠️ 2026-10-13 用真实型号重写（数据来源：官网 sitemap 的 43 个洗衣机页 slug）。
 #    真实形态：类型字母 + 容量三位 + 系列字母 + 数字 + 可选 -后缀
 #      G100P12-HDI / B100P7-DP / H100C6 / G160Q10-HDY
+# 品类级排除词：制冷剂型号与产品系列名形态同形（R32 vs C11），
+# 正则区分不了，只能显式排除，否则参数会挂到错误的型号上。
+model_excludes: ['R32', 'R410A', 'R134A', 'R290', 'R600A', 'R404A', 'R407C', 'R22', 'R600']
+
 model_patterns:
+  - name: tcl_washer_numeric_prefix
+    description: 容量数字开头（100T6-B、100T6-HB，2026-10-15 语料实测 2 例）
+    regex: '(?<![0-9A-Za-z])(\d{2,3}[A-Z]\d{1,3}[A-Z0-9]{0,3})(?:-([A-Z]{1,4}))?(?![0-9A-Za-z])'
+    normalize_order: [1, 2]
+    examples: ["100T6-B", "100T6-HB"]
+    caveat: >-
+      字母后必须跟数字（防 "220V" 被当型号：V 后没有数字 → 不命中）；
+      后缀组用 {1,4} 而非 {2,4}，否则 "-B" 丢失导致 100T6-B 与
+      100T6-HB 归一化成同一个值（G3 粒度塌缩同款风险）
+
   - name: tcl_washer_series
     description: 类型字母(GBHT/GH) + 容量三位 + 系列 + 可选 -后缀（G100P12-HDI、B100P7DP、H100C6、GH200P10、T10）
     regex: '(?<![0-9A-Za-z])((?:GH|GB)\d{3}[A-Z]{1,2}\d{0,3}[A-Z0-9]{0,3}|[GBHT]\d{2,3}[A-Z]{0,2}\d{0,3}[A-Z0-9]{0,3})(?:-([A-Z]{2,4}))?(?![0-9A-Za-z])'
@@ -120,3 +134,26 @@ parameters:
     value_type: text
     aliases: [尺寸, 外形尺寸, 产品尺寸]
     comparable: false
+
+  - key: wash_spin
+    name: 洗涤/脱水
+    value_type: text
+    aliases: ['洗涤/脱水', '洗涤脱水', '洗涤与脱水']
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: program
+    name: 程序
+    value_type: text
+    aliases: ['程序', '洗涤程序']
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: power
+    name: 功率
+    value_type: number
+    aliases: ['功率', '额定功率', '洗涤功率']
+    unit: W
+    normalized_unit: W
+    comparable: true
+    description: 从说明书规格表补充的维度

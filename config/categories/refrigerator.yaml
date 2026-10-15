@@ -29,6 +29,10 @@ context_hints:
 # ---------- 型号识别 ----------
 # ⚠️ 2026-10-13 用真实型号重写（数据来源：官网 sitemap 的 47 个冰箱页 slug）。
 #    真实有两套：① 国标 BCD-xxx  ② 官网营销名 R{容积}{系列} / [CPQ]{系列}
+# 品类级排除词：制冷剂型号与产品系列名形态同形（R32 vs C11），
+# 正则区分不了，只能显式排除，否则参数会挂到错误的型号上。
+model_excludes: ['R32', 'R410A', 'R134A', 'R290', 'R600A', 'R404A', 'R407C', 'R22', 'R600']
+
 model_patterns:
   - name: tcl_fridge_r_series
     description: 营销主名：R + 容积 + 系列字母数字 + 可选后缀（R491P8-U、R551P10-SS、R456P12UQB）
@@ -42,9 +46,11 @@ model_patterns:
     examples: ["C10-SS", "P10-B", "Q10SS"]
   - name: tcl_fridge_gb
     description: 国标型号 BCD/BC + 容积（BCD-646WPJD）
-    regex: '(?<![0-9A-Za-z])(BCD|BC)-?(\d{2,3})([A-Z]{0,6})(?![0-9A-Za-z])'
+    regex: '(?<![0-9A-Za-z])(BCD|BC)-?(\d{2,3})([A-Z0-9]{0,6})(?![0-9A-Za-z])'
     normalize_order: [1, 2, 3]
-    examples: ["BCD-646WPJD", "BCD-518WEPF"]
+    # 后缀组必须允许数字：BCD-205TF1 / BCD-206TBF1 这类型号以数字结尾，
+    # 只允许字母会把它们全漏掉（实测冰箱规格表 5 个型号漏了 4 个）
+    examples: ["BCD-646WPJD", "BCD-518WEPF", "BCD-205TF1", "BCD-206TBF1"]
   - name: tcl_fridge_size_series
     description: 容积 + 系列（260P6C）
     regex: '(?<![0-9A-Za-z])(\d{3})([A-Z]\d[A-Z])(?![0-9A-Za-z])'
@@ -120,3 +126,94 @@ parameters:
     allowed_values: ["手动除霜", "自动除霜"]
     aliases: [除霜, 除霜方式]
     comparable: false
+
+  - key: freezer_volume
+    name: 冷冻室容积
+    value_type: number
+    aliases: ['冷冻室容积', '冷冻容积']
+    unit: L
+    normalized_unit: L
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: fridge_volume
+    name: 冷藏室容积
+    value_type: number
+    aliases: ['冷藏室容积', '冷藏容积']
+    unit: L
+    normalized_unit: L
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: rated_current
+    name: 额定电流
+    value_type: number
+    aliases: ['额定电流', '电流']
+    unit: A
+    normalized_unit: A
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: freezing_capacity
+    name: 冷冻能力
+    value_type: number
+    aliases: ['冷冻能力', '冷冻kg', '冷冻']
+    unit: kg/24h
+    normalized_unit: kg/24h
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: weight
+    name: 重量
+    value_type: number
+    aliases: ['重量', '净重', '整机重量']
+    unit: kg
+    normalized_unit: kg
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: power_supply
+    name: 电源
+    value_type: text
+    aliases: ['电源', '电源电压', '额定电压']
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: climate_type
+    name: 气候类型
+    value_type: text
+    aliases: ['气候类型', '气候']
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: star_level
+    name: 星级标志
+    value_type: text
+    aliases: ['星级标志', '星级']
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: annual_energy
+    name: 综合年耗电量
+    value_type: number
+    aliases: ['综合年耗电量', '年耗电量']
+    unit: kWh/年
+    normalized_unit: kWh/年
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: cooling_capacity
+    name: 冷却能力
+    value_type: number
+    aliases: ['冷却能力', '冷却']
+    unit: kg/24h
+    normalized_unit: kg/24h
+    comparable: true
+    description: 从说明书规格表补充的维度
+
+  - key: foaming_agent
+    name: 发泡剂
+    value_type: text
+    aliases: ['发泡剂', '发泡材料']
+    comparable: true
+    description: 从说明书规格表补充的维度

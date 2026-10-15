@@ -38,7 +38,17 @@ class ConfigError(Exception):
 # 全局设置
 # ============================================================
 
+@lru_cache(maxsize=4)
 def load_settings(path: str | Path | None = None) -> Settings:
+    """读全局配置。
+
+    ⚠️ 修补：加了 lru_cache。初版没有缓存，而 pg.py 每次 connect()
+       都会调 load_settings()（pg_info / _password 各一次）——
+       一次入库跑几百个 PDF = 重读几百次 YAML。
+       缓存行为与 get_registry() 一致：改了 settings.yaml 需要重启进程
+       才生效（reload_registry() 不会清这个缓存，极端场景用
+       load_settings.cache_clear()）。
+    """
     p = Path(path) if path else PROJECT_ROOT / "config" / "settings.yaml"
     if not p.exists():
         raise ConfigError(f"找不到全局配置: {p}")

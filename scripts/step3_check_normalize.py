@@ -106,7 +106,41 @@ def main() -> int:
         print(f"  {'✅' if ok else '❌'} {key:<18}{raw:<12}→ {got!r}")
 
     # ---------------------------------------------------------------
-    section("④ 辅助函数")
+    section("④ 粒度：normalized（完整型号）vs series（系列）")
+    # 这是修过的一个真 bug：
+    #   早期把尺寸排除在型号身份外，导致 55C11 和 85C11 都归一化成 C11，
+    #   两个不同产品塌缩成一个 —— 查 55C11 的分区数会查到 85C11 的。
+    #   正确做法：尺寸进 normalized（产品身份），另行扣出 series（系列身份）。
+    gran_cases = [
+        ("55C11",  "55C11", "C11", "55"),
+        ("85C11",  "85C11", "C11", "85"),
+        ("C11",    "C11",   "C11", ""),      # 无尺寸 → 系列级
+        ("98X9C",  "98X9C", "X9C", "98"),
+        ("75X9C",  "75X9C", "X9C", "75"),
+        ("TCL 85C11", "85C11", "C11", "85"),
+        ("KFR-72LW/YP7Ca+B1", "KFR72LWYP7CAB1", "KFR72LWYP7CAB1", ""),
+    ]
+    for text, want_norm, want_series, want_size in gran_cases:
+        rs = resolve(text, reg, source_section=None)
+        if not rs:
+            fails += 1
+            print(f"  ❌ {text}: 无候选")
+            continue
+        r = rs[0]
+        ok = (r.normalized == want_norm and r.series == want_series
+              and r.size_hint == want_size)
+        fails += 0 if ok else 1
+        print(f"  {'✅' if ok else '❌'} {text:<20}normalized={r.normalized:<10}"
+              f"series={r.series or '-':<10}size={r.size_hint or '-'}")
+    # 关键回归断言：55C11 与 85C11 必须是不同产品
+    a = resolve("55C11", reg); b = resolve("85C11", reg)
+    same = bool(a and b and a[0].normalized == b[0].normalized)
+    fails += 1 if same else 0
+    print(f"  {'❌' if same else '✅'} 回归断言：55C11 与 85C11 的 normalized 必须不同"
+          f"（{'相同了！' if same else 'OK'}）")
+
+    # ---------------------------------------------------------------
+    section("⑤ 辅助函数")
     fails += 0 if check("strip_noise('TCL 85-inch-C11 Pro')", strip_noise("TCL 85-inch-C11 Pro"), "C11 Pro") else 1
     fails += 0 if check("extract_size_hint('85-inch-c11')", extract_size_hint("85-inch-c11"), "85") else 1
     fails += 0 if check("normalize_form('KFR-72LW/YP7Ca+B1')", normalize_form("KFR-72LW/YP7Ca+B1"), "KFR72LWYP7CAB1") else 1

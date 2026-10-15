@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TCL 产品知识平台</title>
+<style>
+  :root{
+    --bg:#f7f7f5; --card:#fff; --border:#e3e1da; --text:#2c2c2a;
+    --muted:#6f6e69; --accent:#185fa5; --accent-bg:#e6f1fb;
+    --warn:#854f0b; --warn-bg:#faeeda; --ok:#3b6d11; --ok-bg:#eaf3de;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:15px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:28px 18px 60px}
+  h1{font-size:20px;font-weight:600;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:22px}
+  .card{background:var(--card);border:1px solid var(--border);
+        border-radius:12px;padding:16px;margin-bottom:14px}
+  .row{display:flex;gap:8px}
+  input{flex:1;padding:11px 13px;border:1px solid var(--border);
+        border-radius:8px;font-size:15px;background:#fff;color:var(--text)}
+  input:focus{outline:2px solid var(--accent-bg);border-color:var(--accent)}
+  button{padding:11px 20px;border:0;border-radius:8px;background:var(--accent);
+         color:#fff;font-size:15px;cursor:pointer}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .chips{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px}
+  .chip{padding:5px 11px;background:#f1efe8;border:1px solid var(--border);
+        border-radius:20px;font-size:13px;cursor:pointer;color:var(--muted)}
+  .chip:hover{background:var(--accent-bg);color:var(--accent)}
+  .meta{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted);
+        margin-bottom:8px}
+  .tag{padding:2px 8px;border-radius:5px;font-weight:500}
+  .t-param{background:var(--warn-bg);color:var(--warn)}
+  .t-doc{background:var(--accent-bg);color:var(--accent)}
+  .t-refused{background:#fcebeb;color:#a32d2d}
+  .t-ok{background:var(--ok-bg);color:var(--ok)}
+  .answer{white-space:pre-wrap;word-break:break-word}
+  .src{margin-top:12px;border-top:1px dashed var(--border);padding-top:10px}
+  .src h4{margin:0 0 6px;font-size:12px;color:var(--muted);font-weight:500}
+  .src-item{font-size:12.5px;color:var(--muted);padding:3px 0}
+  .src-item b{color:var(--text);font-weight:500}
+  .err{background:#fcebeb;color:#a32d2d;padding:10px 12px;border-radius:8px;font-size:13px}
+  .spin{color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>TCL 产品知识平台</h1>
+  <div class="sub">参数查询走数据库 · 文档问答走检索 + 大模型 · 答案必须带出处</div>
+
+  <div class="card">
+    <div class="row">
+      <input id="q" placeholder="问点什么，例如：BCD-205TF1 的总容积是多少 / 洗衣机不脱水怎么办"
+             autocomplete="off">
+      <button id="go">提问</button>
+    </div>
+    <div class="chips" id="chips"></div>
+  </div>
+
+  <div id="out"></div>
+</div>
+
+<script>
+const SAMPLES = [
+  "BCD-205TF1 的总容积是多少",
+  "BCD-206TF1 的冷冻室容积是多少",
+  "55T7E 的音频输出功率是多少",
+  "55C11 支持 VRR 吗",
+  "洗衣机不脱水怎么办",
+  "冰箱结霜怎么办",
+  "电视怎么连接网络",
+  "空调显示 E5 是什么意思"
+];
+const chips = document.getElementById('chips');
+SAMPLES.forEach(s => {
+  const b = document.createElement('span');
+  b.className = 'chip'; b.textContent = s;
+  b.onclick = () => { document.getElementById('q').value = s; doAsk(); };
+  chips.appendChild(b);
+});
+
+const q = document.getElementById('q'), out = document.getElementById('out'),
+      go = document.getElementById('go');
+q.addEventListener('keydown', e => { if (e.key === 'Enter') doAsk(); });
+go.onclick = doAsk;
+
+function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML;}
+
+async function doAsk(){
+  const question = q.value.trim();
+  if (!question) return;
+  go.disabled = true;
+  out.innerHTML = '<div class="card spin">正在检索与生成…</div>';
+  try{
+    const r = await fetch('/api/ask', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({question, top_k:5})
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.statusText);
+    render(d);
+  }catch(e){
+    out.innerHTML = '<div class="card err">请求失败：'+esc(e.message)+'</div>';
+  }finally{ go.disabled = false; }
+}
+
+function render(d){
+  const it = d.intent === 'param_query' ? '参数查询' : '文档问答';
+  const cls = d.intent === 'param_query' ? 't-param' : 't-doc';
+  let h = '<div class="card">';
+  h += '<div class="meta">'
+     + '<span class="tag '+cls+'">'+it+'</span>'
+     + '<span class="tag '+(d.refused?'t-refused':'t-ok')+'">'
+     + (d.refused?'已拒答':'已回答')+'</span>'
+     + '<span>置信度 '+(d.confidence*100).toFixed(0)+'%</span>'
+     + '<span>'+d.elapsed_ms+' ms</span>'
+     + '</div>';
+  h += '<div class="answer">'+esc(d.text)+'</div>';
+
+  if (d.sources && d.sources.length){
+    h += '<div class="src"><h4>出处（'+d.sources.length+'）</h4>';
+    d.sources.forEach(s => {
+      const title = s.doc_title || s.model || '未知来源';
+      const loc = s.page ? '第 '+s.page+' 页' : '';
+      h += '<div class="src-item">· <b>'+esc(title)+'</b> '+loc
+         + (s.param_key ? ' · '+esc(s.param_key) : '')
+         + (s.score ? ' · 相关度 '+s.score : '') + '</div>';
+    });
+    h += '</div>';
+  }
+  if (d.warnings && d.warnings.length){
+    h += '<div class="src"><h4>提示</h4>';
+    d.warnings.forEach(w => h += '<div class="src-item">· '+esc(w)+'</div>');
+    h += '</div>';
+  }
+  h += '</div>';
+  out.innerHTML = h;
+}
+
+// 启动时探活
+fetch('/api/health').then(r=>r.json()).then(d=>{
+  if(!d.ok) out.innerHTML='<div class="card err">服务异常：'+esc(d.error||'')+'</div>';
+}).catch(()=>{});
+</script>
+</body>
+</html>

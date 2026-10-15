@@ -154,23 +154,32 @@ def main() -> int:
                 failures.append((e.url, r.error))
                 continue
 
-            doc = parse_html(
-                r.text,
-                source_url=e.url,
-                doc_type=doc_type_of(e),
-                category_id=category_of(e),
-                site_section=f"{e.section}/{e.sub}".strip("/"),
-                min_chars=args.min_chars,
-            )
+            # ⚠️ 修补记录：初版这个 try 只包住 fetcher.get()，
+            #    parse_html 和写盘都在 try 外 —— 单篇解析异常会中断整批。
+            #    step2d 的同类链路做了「文字链路失败降级 OCR」的兜底，
+            #    两个脚本两套健壮性标准。现在统一：单篇失败记下来继续。
+            try:
+                doc = parse_html(
+                    r.text,
+                    source_url=e.url,
+                    doc_type=doc_type_of(e),
+                    category_id=category_of(e),
+                    site_section=f"{e.section}/{e.sub}".strip("/"),
+                    min_chars=args.min_chars,
+                )
 
-            if not doc.is_usable(args.min_chars):
-                stats["正文过短"] += 1
-                failures.append((e.url, f"仅 {doc.char_count} 字"))
+                if not doc.is_usable(args.min_chars):
+                    stats["正文过短"] += 1
+                    failures.append((e.url, f"仅 {doc.char_count} 字"))
+                    continue
+
+                fout.write(json.dumps(doc.to_dict(), ensure_ascii=False) + "\n")
+                fout.flush()
+                stats["入库"] += 1
+            except Exception as e:  # noqa: BLE001
+                stats["解析异常"] += 1
+                failures.append((e.url, f"{type(e).__name__}: {e}"))
                 continue
-
-            fout.write(json.dumps(doc.to_dict(), ensure_ascii=False) + "\n")
-            fout.flush()
-            stats["入库"] += 1
 
             if i % 10 == 0 or i == len(todo):
                 print(f"  [{i}/{len(todo)}] 入库 {stats['入库']} | "

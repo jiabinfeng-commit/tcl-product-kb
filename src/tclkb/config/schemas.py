@@ -53,10 +53,15 @@ class ModelPattern(BaseModel):
     size_group: int = Field(
         0,
         description=(
-            "捕获组序号：该组是「尺寸」而非型号的一部分，需单独取出。"
-            "为什么需要：TCL 官网 URL 是 /tvs/85-inch-c11 而面包屑是 C11，"
-            "说明 C11 是型号、85 是尺寸。若把 85 算进型号，"
-            "`85C11` 与 `C11` 会成为两个产品，参数查询直接失效。"
+            "捕获组序号：该组是「尺寸」。**尺寸是产品身份的一部分**，"
+            "所以它要参与 normalize_order（进 normalized），"
+            "同时被单独取出记到 size_hint，并从 normalized 里扣掉得到 series。"
+            "\n\n"
+            "为什么尺寸必须进 normalized：55C11 与 85C11 的**参数不同**"
+            "（背光分区数、功耗、尺寸参数都不一样），是两个不同的产品。"
+            "若把尺寸剥掉，两者会塌缩成一个产品，查 55C11 的分区数会查到 85C11 的。"
+            "\n\n"
+            "（早期版本把尺寸排除在型号身份之外，是个错误决定，已修正。）"
         ),
     )
     examples: list[str] = Field(default_factory=list)
@@ -75,11 +80,12 @@ class ModelPattern(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _size_group_not_in_order(self) -> "ModelPattern":
-        if self.size_group and self.size_group in self.normalize_order:
+    def _size_group_in_order(self) -> "ModelPattern":
+        """尺寸组**必须**在 normalize_order 里 —— 尺寸是产品身份的一部分。"""
+        if self.size_group and self.normalize_order and self.size_group not in self.normalize_order:
             raise ValueError(
-                f"size_group={self.size_group} 不该出现在 normalize_order 里"
-                f"（尺寸不参与型号身份）"
+                f"size_group={self.size_group} 必须在 normalize_order 里"
+                f"（尺寸是产品身份的一部分，不能剥掉）"
             )
         return self
 
@@ -162,6 +168,21 @@ class CategoryDef(BaseModel):
     aliases: list[str] = Field(default_factory=list)
     compare_group: str = Field("", description="同组品类可做参数对比")
     model_patterns: list[ModelPattern] = Field(default_factory=list)
+    # 品类级排除词：这些**看起来像型号但不是产品型号**。
+    #
+    # ⚠️ 为什么需要（实测踩的坑）：
+    #   制冷剂型号 R32 / R410A / R134a 的形态是「字母+数字」，
+    #   和电视系列名 C11 / X11 / Q10K **完全同形**。
+    #   于是 tv 的正则 `([A-Z]{1,3})(\d{1,3})` 把 R32 当成型号命中
+    #   → 表格里 `R32制冷剂` 这格的"型号"被识别成 R32
+    #   → 参数挂到了错误的型号上。
+    #
+    #   正则收紧不了（C11 和 R32 在字符层面确实没区别），
+    #   所以用**排除词**在配置层解决。
+    model_excludes: list[str] = Field(
+        default_factory=list,
+        description="品类级排除词：看起来像型号但不是产品型号（如制冷剂型号 R32/R410A）",
+    )
     quantity_hints: list[str] = Field(default_factory=list)
 
     # ★ Step 2 新增：上下文线索

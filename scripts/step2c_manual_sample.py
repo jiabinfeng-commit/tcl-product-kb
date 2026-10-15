@@ -27,19 +27,22 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 import time
-import urllib.request
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from tclkb.ingest.fetcher import Fetcher, RobotsDenied  # noqa: E402
+
 RAW = PROJECT_ROOT / "data" / "raw"
 MANUAL_DIR = RAW / "manuals"
 INDEX = RAW / "manuals_index.jsonl"
-
-HDR = {"User-Agent": "TCLProductKB/0.3 (learning project)"}
+CACHE_DIR = RAW / "_cache"
 
 # 规格章节的关键词（中英文说明书常见写法）
 SPEC_MARKERS = [
@@ -53,6 +56,16 @@ PARAM_FIELDS = [
 ]
 # 故障排查章节
 FAULT_MARKERS = ["故障分析", "故障排除", "故障与排除", "常见故障", "故障检修", "Troubleshooting"]
+
+
+def safe_name(model: str) -> str:
+    """PDF 文件名安全化。
+
+    ⚠️ 必须与 step2d_build_corpus.py 的 safe_name 保持一致（[:40]）：
+       初版这里是 [:28]，同一份 PDF 会被两个脚本下载成两个文件名，
+       下游当成两份数据重复入库（manuals.jsonl 曾出现 28 条重复，同源）。
+    """
+    return re.sub(r"[^0-9A-Za-z._-]", "_", model)[:40] or "unnamed"
 
 
 def is_valid_pdf_url(url: str) -> bool:
@@ -186,26 +199,34 @@ def main() -> int:
     print(f"\n合计抽样 {len(sample)} 份，开始下载（间隔 {args.delay}s）\n")
 
     # ---------- 下载 + 分析 ----------
+    # 合规抓取器：robots + 限速 + 重试（fetcher.py 规定所有下载走这里）
+    fetcher = Fetcher(cache_dir=CACHE_DIR, delay=args.delay, timeout=args.timeout)
     report: list[dict] = []
     ok = fail = 0
     for i, d in enumerate(sample, 1):
-        fn = MANUAL_DIR / f"{d['category_id']}_{re.sub(r'[^0-9A-Za-z._-]', '_', d['model'])[:28]}.pdf"
+        fn = MANUAL_DIR / f"{d['category_id']}_{safe_name(d['model'])}.pdf"
         rec = {
             "model": d["model"], "category_id": d["category_id"],
             "year": d["year"], "file": fn.name,
         }
+        # 走 Fetcher（robots + 限速 + 重试）；不落它的磁盘缓存，
+        # PDF 的"缓存"就是 MANUAL_DIR 里已下载的文件本身
+        rec_error = ""
         try:
-            req = urllib.request.Request(d["url"], headers=HDR)
-            with urllib.request.urlopen(req, timeout=args.timeout) as r:
-                fn.write_bytes(r.read())
-            ok += 1
-        except Exception as e:  # noqa: BLE001
-            rec["error"] = f"{type(e).__name__}: {e}"
+            r = fetcher.get(d["url"], use_cache=False)
+            if not r.ok:
+                rec_error = r.error or "未知错误"
+        except RobotsDenied as e:
+            rec_error = f"robots拒绝: {e}"
+        if rec_error:
+            rec["error"] = rec_error
             fail += 1
             report.append(rec)
-            print(f"  [{i}/{len(sample)}] ✗ {d['model'][:24]:<26}{rec['error']}")
+            print(f"  [{i}/{len(sample)}] ✗ {d['model'][:24]:<26}{rec_error}")
             time.sleep(args.delay)
             continue
+        fn.write_bytes(r.content)
+        ok += 1
 
         pages, text = extract_pdf_text(fn)
         rec["pages"] = pages

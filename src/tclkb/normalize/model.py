@@ -74,10 +74,11 @@ class ModelCandidate:
     """一个型号候选（可能多个品类都命中）。"""
 
     raw: str                    # 原始写法（保真，用于输出与溯源）
-    normalized: str             # 归一化后
+    normalized: str             # 归一化后的**完整型号**（= 尺寸 + 系列）
     category_id: str            # 候选所属品类
     pattern_name: str = ""      # 命中的规则名
-    size_hint: str = ""         # 尺寸线索（如 85），来自 URL/文本前缀
+    size_hint: str = ""         # 尺寸（如 85）
+    series: str = ""            # 系列（如 C11）—— normalized 扣掉尺寸
     span: tuple[int, int] = (0, 0)   # 在原文中的位置
 
 
@@ -86,9 +87,14 @@ class ModelRef:
     """消歧后的型号引用 —— 这是给下游用的最终结果。"""
 
     raw: str
+    # normalized = 完整型号（尺寸+系列），这是**参数查询的唯一键**
     normalized: str
     category_id: str
     size_hint: str = ""
+    # series = 系列（扣掉尺寸）。用于「C11 系列有哪些型号」这类聚合查询。
+    # 为什么两级都要：只留 series 会让不同尺寸塌缩成一个产品（参数会串）；
+    #                 只留 normalized 则无法回答"这个系列有哪些型号"。
+    series: str = ""
     confidence: float = 1.0
     evidence: list[str] = field(default_factory=list)   # 判定依据（可解释）
     ambiguous: bool = False                             # 是否仍有歧义
@@ -104,6 +110,7 @@ class ModelRef:
             "normalized": self.normalized,
             "category_id": self.category_id,
             "size_hint": self.size_hint,
+            "series": self.series,
             "confidence": round(self.confidence, 2),
             "evidence": self.evidence,
             "ambiguous": self.ambiguous,
@@ -145,12 +152,24 @@ def extract_candidates(
                     joined = "".join(parts)
                 else:
                     joined = groups[0]
-                # 尺寸单独取出（不参与型号身份）
+                # ★ 关键：normalized 与 series 从同一批捕获组算出来
+                #   normalized = 全部组（尺寸 + 系列）→ 产品身份
+                #   series     = 排除尺寸组 → 系列身份
+                # 这样两者天然一致，不会出现"两个字段各算一套"的不一致。
                 size = ""
                 if pat.size_group and pat.size_group <= len(groups):
                     size = groups[pat.size_group - 1] or ""
+                series_groups = [
+                    groups[i - 1] for i in (pat.normalize_order or [1])
+                    if i != pat.size_group and i - 1 < len(groups)
+                ]
+                series = normalize_form("".join(series_groups)) if series_groups else norm
                 norm = normalize_form(joined)
                 if len(norm) < 2:
+                    continue
+                # ★ 品类级排除词（制冷剂型号等）：看起来像型号但不是产品型号。
+                #   纯正则区分不了 R32 和 C11（字符形态相同），只能在配置层排除。
+                if norm in {normalize_form(x) for x in (cat.model_excludes or [])}:
                     continue
                 # 去重（同品类同归一化值只留一个）
                 if any(c.normalized == norm and c.category_id == cat.id for c in candidates):
@@ -161,6 +180,7 @@ def extract_candidates(
                     category_id=cat.id,
                     pattern_name=pat.name,
                     size_hint=size,
+                    series=series,
                     span=(m.start(), m.end()),
                 ))
     return candidates
@@ -300,6 +320,7 @@ def resolve(
             #    也不要给一个"看起来对"的任意值。
             category_id=("" if (ambiguous and best_s <= 0) else best_c.category_id),
             size_hint=best_c.size_hint,
+            series=best_c.series,
             confidence=confidence,
             evidence=best_why or ["无上下文证据，仅型号形态匹配"],
             ambiguous=ambiguous,

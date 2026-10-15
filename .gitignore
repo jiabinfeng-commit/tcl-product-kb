@@ -22,6 +22,7 @@
 /data/parsed/*
 /data/extracted/*
 /data/eval/*
+/data/index/*
 #    保留目录结构（用 .gitkeep 占位，否则空目录不会进 git）
 !/data/raw/.gitkeep
 !/data/parsed/.gitkeep

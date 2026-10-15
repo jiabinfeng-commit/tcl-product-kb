@@ -33,6 +33,10 @@ context_hints:
 # 🔴 重要发现：门锁型号（C10 / X9 / X10 / P10）与电视型号（C11 / X11 / C12）
 #    形态**完全同形**，纯正则在原理上无法区分。
 #    正则只做候选召回，品类判定必须靠 context_hints + URL 分区。
+# 品类级排除词：制冷剂型号与产品系列名形态同形（R32 vs C11），
+# 正则区分不了，只能显式排除，否则参数会挂到错误的型号上。
+model_excludes: ['R32', 'R410A', 'R134A', 'R290', 'R600A', 'R404A', 'R407C', 'R22', 'R600']
+
 model_patterns:
   - name: tcl_lock_series
     description: 系列字母(含 J) + 1~2 位数字 + 可选字母/后缀（C10、X9S、K7G-PLUS、J11PRO、K11D-ULTRA）

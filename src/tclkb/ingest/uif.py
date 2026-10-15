@@ -176,6 +176,49 @@ class ParsedDoc:
         """
         return self.char_count >= min_chars
 
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "ParsedDoc":
+        """从 to_dict() 的结果还原。
+
+        ⚠️ 为什么必须对称实现：Step 4 的检索索引要从
+           data/parsed/*.jsonl 读回文档。只有 to_dict 没有 from_dict，
+           读回来还得手写一遍字段映射 —— 两处各写一套迟早不一致。
+        """
+        blocks = []
+        for b in d.get("blocks", []):
+            try:
+                kind = BlockKind(b.get("kind", "paragraph"))
+            except ValueError:
+                kind = BlockKind.PARAGRAPH
+            blocks.append(Block(
+                kind=kind,
+                text=b.get("text", ""),
+                order=b.get("order", 0),
+                level=b.get("level"),
+                page=b.get("page"),
+                bbox=tuple(b["bbox"]) if b.get("bbox") else None,
+                rows=b.get("rows"),
+                header=b.get("header"),
+                key=b.get("key"),
+                value=b.get("value"),
+                meta=b.get("meta") or {},
+            ))
+        # ⚠️ 不传 checksum：它是 @property（基于正文实时算），不是字段。
+        #    初版当字段传，直接 TypeError。
+        from datetime import datetime as _dt
+        fa = d.get("fetched_at")
+        return cls(
+            source_url=d.get("source_url", ""),
+            source_path=d.get("source_path", ""),
+            title=d.get("title", ""),
+            doc_type=d.get("doc_type", "other"),
+            category_id=d.get("category_id"),
+            site_section=d.get("site_section", ""),
+            fetched_at=_dt.fromisoformat(fa) if isinstance(fa, str) else None,
+            blocks=blocks,
+            meta=d.get("meta") or {},
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "source_url": self.source_url,

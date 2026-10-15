@@ -22,9 +22,13 @@ storage:
   postgres:
     host: 127.0.0.1
     port: 5432
-    database: tcl_kb
-    user: tcl_kb
-    password_env: TCLKB_PG_PASSWORD     # 密码从环境变量读，不写进配置文件
+    # ⚠️ 用 PyCharm 里已建好的 tcl_product（最初预设的名字是 tcl_kb，但实际建成了这个）
+    #    同一个 PG 实例里还有别的项目的库（rag / zhizao），本项目只碰 tcl_product
+    database: tcl_product
+    # 复用容器的默认超级用户 rag —— 本地开发够用；
+    # 生产环境应建独立角色并只授必要权限（见 docs/06）
+    user: rag
+    password_env: TCLKB_PG_PASSWORD     # 密码从环境变量读，不写进配置文件（见 .env，已 gitignore）
   milvus:
     host: 127.0.0.1
     port: 19530

@@ -32,10 +32,16 @@ context_hints:
 # ⚠️ 2026-10-13 用真实型号重写（数据来源：官网 sitemap 的 62 个空调页 slug）。
 #    真实有两套：① 国标 KFR/KRF + 匹数两位 + 机型 + 后缀
 #                ② 营销简称 匹数+机型 + 系列（35GW-YP7CAB1）
+# 品类级排除词：制冷剂型号与产品系列名形态同形（R32 vs C11），
+# 正则区分不了，只能显式排除，否则参数会挂到错误的型号上。
+model_excludes: ['R32', 'R410A', 'R134A', 'R290', 'R600A', 'R404A', 'R407C', 'R22', 'R600']
+
 model_patterns:
   - name: tcl_ac_gb
     description: 国标型号 KFR/KRF + 匹数 + 机型(GW/LW/QW/TW) + 可选后缀段（KFR-35GW/NhAa1B、KRF-35GW-YC7CA-B1、KFR-120QW-AF1ZA-D1S）
-    regex: '(?<![0-9A-Za-z])(KFRd?|KRF)-?(\d{2,3})(GW|LW|QW|TW)((?:[-/][A-Za-z0-9]+){0,3})'
+    # ⚠️ 分隔符必须含 `+`：真实型号 KFR-72LW/YP7Ca+B1 里的 `+` 也是分隔符，
+    #    漏了它会把 B1 丢掉（实测归一化成 KFR72LWYP7CA，丢后缀）
+    regex: '(?<![0-9A-Za-z])(KFRd?|KRF)-?(\d{2,3})(GW|LW|QW|TW)((?:[-/+][A-Za-z0-9]+){0,3})'
     normalize_order: [1, 2, 3, 4]
     examples: ["KFR-35GW/NhAa1B", "KRF-35GW-YC7CA-B1", "KFR-120QW-AF1ZA-D1S", "KFR-72LW"]
   - name: tcl_ac_marketing
@@ -135,3 +141,12 @@ parameters:
     value_type: boolean
     aliases: [新风, 新风机, 新风功能]
     comparable: true
+
+  - key: max_current
+    name: 空调器最大运行电流
+    value_type: number
+    aliases: ['空调器最大运行电流', '最大运行电流', '最大电流']
+    unit: A
+    normalized_unit: A
+    comparable: true
+    description: 从说明书规格表补充的维度

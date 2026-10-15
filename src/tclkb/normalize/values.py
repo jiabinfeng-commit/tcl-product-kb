@@ -40,6 +40,10 @@ from ..config.schemas import ParameterDef, ValueType
 UNIT_ALIASES: dict[str, str] = {
     # 频率
     "hz": "hz", "HZ": "hz", "Hz": "hz", "赫兹": "hz", "赫": "hz",
+    # 电压
+    "v": "v", "V": "v", "伏": "v", "伏特": "v",
+    # 电流
+    "a": "a", "A": "a", "安": "a", "安培": "a",
     # 功率
     "w": "w", "W": "w", "瓦": "w", "瓦特": "w",
     # 声压
@@ -188,6 +192,25 @@ def normalize_value(raw: str, pdef: ParameterDef) -> NormalizedValue:
     text = out.value_raw
 
     if pdef.value_type in (ValueType.NUMBER, ValueType.INTEGER):
+        # ⚠️ 先处理「N*M」乘法规格（实测踩的坑）：
+        #    电视音响功率写成 `2*10W(±15%)`（2 个 10W 喇叭 = 20W）。
+        #    初版的正则只匹配到第一个数字 → 归一化成 `2.0w`，
+        #    比真实值小 10 倍，而且**看起来完全正常**，很难发现。
+        #    判据：`数字 * 数字` 且后面跟单位 → 相乘。
+        mul = re.match(r"^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*([A-Za-z%℃°]*)", text)
+        if mul:
+            a, b = float(mul.group(1)), float(mul.group(2))
+            unit_raw = (mul.group(3) or "").strip()
+            num = a * b
+            std = UNIT_ALIASES.get(unit_raw) or UNIT_ALIASES.get(unit_raw.lower())
+            out.value_num = int(num) if pdef.value_type is ValueType.INTEGER else num
+            out.unit = std or (unit_raw or (pdef.normalized_unit or "" if not pdef.dimensionless else ""))
+            if not std and unit_raw:
+                out.warnings.append(f"未知单位「{unit_raw}」")
+            out.value_text = f"{out.value_num:g}{out.unit}"
+            out.warnings.append(f"乘法规格 {a}×{b} → {out.value_num:g}")
+            return out
+
         m = NUM_UNIT.search(text)
         if not m:
             # 兜底：识别中文数词（"百级分区" → 100）
