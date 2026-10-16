@@ -105,6 +105,11 @@ def main() -> int:
         fails += 0 if ok else 1
         print(f"  {'✅' if ok else '❌'} {key:<18}{raw:<12}→ {got!r}")
 
+    # 独立原文：KFR-51L_AD5a_B1 说明书 p32，适用面积 22-32。
+    area = normalize_value("22-32", reg.get("air_conditioner").get_parameter("applicable_area"))
+    fails += 0 if check("范围值不能把22当精确面积", area.value_num, None) else 1
+    fails += 0 if check("范围值保持完整上下限", area.value_text, "22-32㎡") else 1
+
     # ---------------------------------------------------------------
     section("④ 粒度：normalized（完整型号）vs series（系列）")
     # 这是修过的一个真 bug：

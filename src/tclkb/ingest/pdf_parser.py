@@ -43,7 +43,14 @@ NOISE_LINE = re.compile(
     r"^\s*(\d{1,3}|第?\s*\d{1,3}\s*页|[—\-–_=·.\s]{3,}|"
     r"(使用|安装|用户)说明书|目录|注意|警告)\s*$"
 )
-BULLET = re.compile(r"^\s*([·•▪◦*]|\d+[.)、]|[（(]\d+[)）])\s*")
+# A decimal is source data, not a numbered-list marker. A dot-number marker
+# needs an explicit following space; ')', '、' and enclosed numbers are
+# unambiguous punctuation. Preserve ambiguous no-space "1.Text" unchanged.
+# Real specifications include 1.10A / 1.5W / 222.7kW•h/y; the old '\d+[.]'
+# alternative silently deleted their integer part before value validation.
+BULLET = re.compile(
+    r"^\s*(?:[·•▪◦*]\s*|\d+\.(?=\s)\s+|\d+[)、]\s*|[（(]\d+[)）]\s*)"
+)
 KV_PAIR = re.compile(r"^\s*([\u4e00-\u9fa5A-Za-z0-9（）()\-/ ]{2,20})\s*[:：]\s*(.+)$")
 # 目录条目：标题 + 一串点线 + 页码。如「八、规格参数........26」
 TOC_LINE = re.compile(r"[.。·…]{3,}\s*\d{1,3}\s*$")

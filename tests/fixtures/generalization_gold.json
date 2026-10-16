@@ -1,0 +1,397 @@
+{
+  "provenance": "Human transcription of rendered original PDF pages. Frozen pre-fix values; these are now development regressions, not a fresh unseen test.",
+  "gold": {
+    "refrigerator_BCD-300TEWBPF1.pdf": [
+      {
+        "model": "BCD300TEWBF1",
+        "key": "climate_type",
+        "value": "SN,N,ST,T",
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBF1",
+        "key": "total_volume",
+        "value": 300,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBF1",
+        "key": "fridge_volume",
+        "value": 150,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBF1",
+        "key": "freezer_volume",
+        "value": 103,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBF1",
+        "key": "rated_current",
+        "value": 0.87,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBF1",
+        "key": "energy_level",
+        "value": "二级",
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBF1",
+        "key": "weight",
+        "value": 75,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBF1",
+        "key": "noise_level",
+        "value": 40,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBF1",
+        "key": "power_supply",
+        "value": "220V〜/50Hz",
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBF1",
+        "key": "dimensions",
+        "value": "625×660×1850mm",
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBF1",
+        "key": "foaming_agent",
+        "value": "环戊烷",
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "climate_type",
+        "value": "SN,N,ST,T",
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "total_volume",
+        "value": 330,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "fridge_volume",
+        "value": 214,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "freezer_volume",
+        "value": 116,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "rated_current",
+        "value": 0.87,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "energy_level",
+        "value": "二级",
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "weight",
+        "value": 70,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "noise_level",
+        "value": 40,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "power_supply",
+        "value": "220V〜/50Hz",
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "dimensions",
+        "value": "625×660×1850mm",
+        "page": 11
+      },
+      {
+        "model": "BCD330WEF1",
+        "key": "foaming_agent",
+        "value": "环戊烷",
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "climate_type",
+        "value": "SN,N,ST,T",
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "total_volume",
+        "value": 300,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "fridge_volume",
+        "value": 150,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "freezer_volume",
+        "value": 103,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "rated_current",
+        "value": 1.7,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "energy_level",
+        "value": "二级",
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "weight",
+        "value": 75,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "noise_level",
+        "value": 39,
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "power_supply",
+        "value": "220V〜/50Hz",
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "dimensions",
+        "value": "625×660×1850mm",
+        "page": 11
+      },
+      {
+        "model": "BCD300TEWBPF1",
+        "key": "foaming_agent",
+        "value": "环戊烷",
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "climate_type",
+        "value": "SN,N,ST,T",
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "total_volume",
+        "value": 330,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "fridge_volume",
+        "value": 215,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "freezer_volume",
+        "value": 115,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "rated_current",
+        "value": 1.7,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "energy_level",
+        "value": "二级",
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "weight",
+        "value": 70,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "noise_level",
+        "value": 39,
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "power_supply",
+        "value": "220V〜/50Hz",
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "dimensions",
+        "value": "625×660×1850mm",
+        "page": 11
+      },
+      {
+        "model": "BCD330WEPF1",
+        "key": "foaming_agent",
+        "value": "环戊烷",
+        "page": 11
+      }
+    ],
+    "tv_L50V8500A-3D_L55V8500A-3D_L65V8500A-3D.pdf": [
+      {
+        "model": "L50V8500A3D",
+        "key": "rated_power",
+        "value": 130,
+        "page": 17
+      },
+      {
+        "model": "L55V8500A3D",
+        "key": "rated_power",
+        "value": 180,
+        "page": 17
+      },
+      {
+        "model": "L65V8500A3D",
+        "key": "rated_power",
+        "value": 250,
+        "page": 17
+      }
+    ],
+    "washer_XQG90-U5.pdf": [
+      {
+        "model": "XQGM80U5",
+        "key": "wash_spin",
+        "value": "8.0/8.0kg",
+        "page": 22
+      },
+      {
+        "model": "XQGM80U5",
+        "key": "spin_speed",
+        "value": 1200,
+        "page": 22
+      },
+      {
+        "model": "XQGM80U5",
+        "key": "dimensions",
+        "value": "595*540*850",
+        "page": 22
+      },
+      {
+        "model": "XQG90U5",
+        "key": "wash_spin",
+        "value": "9.0/9.0kg",
+        "page": 22
+      },
+      {
+        "model": "XQG90U5",
+        "key": "spin_speed",
+        "value": 1200,
+        "page": 22
+      },
+      {
+        "model": "XQG90U5",
+        "key": "dimensions",
+        "value": "595*580*850",
+        "page": 22
+      },
+      {
+        "model": "XQG100U500BH",
+        "key": "wash_spin",
+        "value": "10.0/10.0kg",
+        "page": 22
+      },
+      {
+        "model": "XQG100U500BH",
+        "key": "spin_speed",
+        "value": 1200,
+        "page": 22
+      },
+      {
+        "model": "XQG100U500BH",
+        "key": "dimensions",
+        "value": "595*660*850",
+        "page": 22
+      },
+      {
+        "model": "XQG120U5",
+        "key": "wash_spin",
+        "value": "12.0/12.0kg",
+        "page": 22
+      },
+      {
+        "model": "XQG120U5",
+        "key": "spin_speed",
+        "value": 1200,
+        "page": 22
+      },
+      {
+        "model": "XQG120U5",
+        "key": "dimensions",
+        "value": "595*680*850",
+        "page": 22
+      }
+    ],
+    "monitor_PID43P60N.pdf": [
+      {
+        "model": "PID43P60N",
+        "key": "screen_size",
+        "value": 43,
+        "page": 24
+      },
+      {
+        "model": "PID55P60N",
+        "key": "screen_size",
+        "value": 55,
+        "page": 24
+      },
+      {
+        "model": "PID65P60N",
+        "key": "screen_size",
+        "value": 65,
+        "page": 24
+      },
+      {
+        "model": "PID75P60N",
+        "key": "screen_size",
+        "value": 75,
+        "page": 24
+      },
+      {
+        "model": "PID85P60N",
+        "key": "screen_size",
+        "value": 85,
+        "page": 24
+      }
+    ]
+  }
+}

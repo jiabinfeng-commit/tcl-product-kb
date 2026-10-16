@@ -118,8 +118,15 @@ def main() -> int:
     fails += 0 if check("'洗涤/脱水 容量' → wash_spin（配置意图）",
                         match_parameter("洗涤/脱水 容量", cat)[0],
                         "wash_spin") else 1
-    fails += 0 if check("'洗涤加热 功率' → power",
+    fails += 0 if check("'洗涤加热 功率' → heating_power（不冒充额定功率）",
                         match_parameter("洗涤加热 功率", cat)[0],
+                        "heating_power") else 1
+    # 保留并纠正旧映射断言：原页明确区分两种阶段功率与额定功率。
+    fails += 0 if check("'洗涤/脱水 功率' → wash_spin_power",
+                        match_parameter("洗涤/脱水 功率", cat)[0],
+                        "wash_spin_power") else 1
+    fails += 0 if check("'额定功率' → power",
+                        match_parameter("额定功率", cat)[0],
                         "power") else 1
     fails += 0 if check("'脱水转速' → spin_speed",
                         match_parameter("脱水转速", cat)[0],

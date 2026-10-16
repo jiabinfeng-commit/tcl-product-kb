@@ -38,6 +38,16 @@ class LLMConfig:
     max_tokens: int = 1200
     timeout: float = 60.0
 
+    @classmethod
+    def from_settings(cls) -> "LLMConfig":
+        """在线生成模型统一读取配置；配置只保存密钥的环境变量名。"""
+        from ..config.loader import load_settings
+        model = load_settings().models.generator
+        if model.provider != "cloud":
+            raise RuntimeError("生成模型尚未启用云端配置")
+        return cls(base_url=model.base_url, model=model.name,
+                   api_key_env=model.api_key_env, timeout=model.timeout)
+
     def api_key(self) -> str:
         load_env()
         key = os.environ.get(self.api_key_env, "")
@@ -60,7 +70,7 @@ def chat(system: str, user: str, cfg: LLMConfig | None = None,
     ⚠️ temperature 默认 0.1：这个项目的问答要的是**事实性**，
        高温会让模型"创作"出不存在的参数值。
     """
-    cfg = cfg or LLMConfig()
+    cfg = cfg or LLMConfig.from_settings()
     try:
         from openai import OpenAI
     except ImportError as e:  # pragma: no cover

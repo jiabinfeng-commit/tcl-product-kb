@@ -29,6 +29,8 @@ from pathlib import Path
 from ..config.loader import get_registry
 from ..normalize.model import resolve
 from ..retrieve.bm25 import BM25Index
+from ..retrieve.hybrid import HybridIndex
+from .embedding import get_model_store
 from . import llm as llm_mod
 from .llm import LLMConfig
 from .router import RouteResult, route
@@ -90,19 +92,22 @@ def _query_params(models, param_keys, category_id) -> tuple[list[dict], str, lis
     use_cat = category_id or (models[0].category_id if models else "")
     for m in models[:3]:
         cat_for_sql = use_cat or m.category_id
-        keys_sql = ",".join(f"'{k}'" for k in param_keys)
         # ⚠️ 字段以 DDL 为准，别凭印象写（实测踩过：表里没有 unit 列，
         #    单位已经并进 value_text）。改 DDL 后要同步回来。
-        sql = (
-            f"SELECT pp.parameter_key, pp.value_text, pp.value_num, pp.value_raw, "
-            f"pp.source_page, pp.value_source, pp.confidence "
-            f"FROM products p JOIN product_parameters pp ON pp.product_id = p.id "
-            f"WHERE p.model_normalized = '{m.normalized}' "
-            f"AND p.category_id = '{cat_for_sql}' "
-            f"AND pp.parameter_key IN ({keys_sql})"
-        )
+        sql = """
+            SELECT pp.parameter_key, pp.value_text, pp.value_num, pp.value_raw,
+                   pp.source_page, pp.value_source, pp.confidence,
+                   d.id, d.title, d.source_url, pp.source_excerpt,
+                   pd.name, pd.unit, p.model
+            FROM products p JOIN product_parameters pp ON pp.product_id=p.id
+            LEFT JOIN documents d ON d.id=pp.source_doc_id
+            LEFT JOIN parameters pd ON pd.category_id=p.category_id
+                                  AND pd.key=pp.parameter_key
+            WHERE p.model_normalized=%s AND p.category_id=%s
+                  AND pp.parameter_key=ANY(%s)
+        """
         with pg.connect() as conn, conn.cursor() as cur:
-            cur.execute(sql)
+            cur.execute(sql, (m.normalized, cat_for_sql, list(param_keys)))
             rows = cur.fetchall()
 
             # ⚠️ 查不到时，若型号是**跨品类同形**，换品类再试（实测踩的坑）：
@@ -117,15 +122,9 @@ def _query_params(models, param_keys, category_id) -> tuple[list[dict], str, lis
                 for c in _gr().all():
                     if c.id == cat_for_sql:
                         continue
-                    alt = sql.replace(f"p.category_id = '{cat_for_sql}'",
-                                      f"p.category_id = '{c.id}'")
-                    try:
-                        cur.execute(alt)
-                        rows = cur.fetchall()
-                    except Exception:  # noqa: BLE001
-                        continue
+                    cur.execute(sql, (m.normalized, c.id, list(param_keys)))
+                    rows = cur.fetchall()
                     if rows:
-                        sql = alt
                         warns.append(
                             f"品类从 {cat_for_sql} 修正为 {c.id}（按库内实际归属）")
                         break
@@ -133,13 +132,17 @@ def _query_params(models, param_keys, category_id) -> tuple[list[dict], str, lis
         if not rows:
             warns.append(f"型号 {m.normalized} 的参数表里没有这些字段")
             continue
-        for key, vtext, vnum, vraw, page, vsrc, conf in rows:
+        for (key, vtext, vnum, vraw, page, vsrc, conf, doc_id, title, url,
+             excerpt, name, unit, model_raw) in rows:
             out.append({
                 "model": m.normalized, "series": m.series,
                 "param_key": key, "value_text": vtext,
-                "value_num": vnum, "value_raw": vraw, "unit": "",
+                "value_num": vnum, "value_raw": vraw, "unit": unit or "",
                 "page": page, "value_source": vsrc,
                 "confidence": conf,
+                "param_name": name or key, "model_raw": model_raw,
+                "document_id": doc_id, "doc_title": title,
+                "source_url": url, "text": excerpt,
             })
     return out, sql, warns
 
@@ -189,12 +192,15 @@ def _answer_param(r: RouteResult, question: str) -> Answer:
             f"{row['value_num']}{row['unit'] or ''}"
             if row["value_num"] is not None else "")
         loc = f"（第 {row['page']} 页）" if row["page"] else ""
-        lines.append(f"- {row['param_key']}：**{val}**{loc}")
+        lines.append(f"- {row['model_raw']} · {row['param_name']}：**{val}**{loc}")
         a.sources.append({
             "type": "database", "model": row["model"],
             "param_key": row["param_key"], "page": row["page"],
             "value_source": row["value_source"],
             "confidence": row["confidence"],
+            "param_name": row["param_name"], "document_id": row["document_id"],
+            "doc_title": row["doc_title"], "source_url": row["source_url"],
+            "text": row["text"],
         })
     a.text = "\n".join(lines)
     a.confidence = min(0.95, rows[0]["confidence"] or 0.8)
@@ -209,36 +215,40 @@ _SYS_PROMPT = """你是 TCL 产品知识库的问答助手。规则：
 
 1. **只能依据下面给出的资料片段回答**，资料里没有的绝对不许编。
 2. 回答必须**标注出处**，格式：（来源：《文档名》第 N 页）
-3. 资料不足以回答时，明确说"资料里没有找到相关内容"，
+3. 资料不足以回答时，固定回答"资料里没有找到相关内容"，
    **不要用常识推测**。
 4. 语言简洁、直接、口语化，不要客套。
 5. 如果多个片段说法不一致，把不同说法都列出来并说明来自不同文档。"""
 
 
-def _answer_qa(r: RouteResult, question: str, index: BM25Index,
+def _answer_qa(r: RouteResult, question: str, index: BM25Index | HybridIndex | None,
                llm_cfg: LLMConfig, top_k: int = 5) -> Answer:
     """文档问答分支。"""
     a = Answer(question=question, intent="doc_qa", route=r.to_dict())
 
+    if index is None:
+        raise RuntimeError("检索索引尚未构建，请先运行 scripts/step4_build_index.py")
     where = {"category_id": r.category_id} if r.category_id else None
-    hits = index.search(question, top_k=top_k, where=where)
-
-    if not hits:
-        # 🔴 铁律 3：检索不到就拒答
+    if isinstance(index, HybridIndex):
+        details = index.search_details(question, top_k=top_k, where=where)
+        usable = [(h["chunk"], h["score"]) for h in details]
+        similarities = [h["cosine"] for h in details if h["cosine"] is not None]
+        # RRF is only rank. Confidence never derives from its numeric scale.
+        evidence_confidence = max(similarities, default=0.4)
+        if index.vectors is None:
+            a.warnings.append("语义检索暂不可用，当前按关键词查找资料；答案仍需原文依据。")
+        elif len(index.vectors) < len(index.chunks):
+            a.warnings.append("部分资料已具备语义检索，其余资料按关键词查找；答案仍需原文依据。")
+    else:
+        # Compatibility for explicit BM25 callers and existing evaluation tools.
+        hits = index.search(question, top_k=top_k, where=where)
+        usable = [(c, s) for c, s in hits if s >= hits[0][1] * 0.35] if hits else []
+        evidence_confidence = 0.4
+    if not usable:
         a.text = "资料里没有找到和这个问题相关的内容。可以换个说法再问。"
         a.confidence = 0.2
         a.refused = True
-        a.warnings.append("BM25 未检索到任何结果")
-        return a
-
-    # 相关性太低的也当没找到（BM25 分数绝对值不可靠，用相对阈值）
-    best = hits[0][1]
-    usable = [(c, s) for c, s in hits if s >= best * 0.35]
-    if not usable:
-        a.text = "资料里没有找到足够相关的内容。可以换个说法再问。"
-        a.confidence = 0.25
-        a.refused = True
-        a.warnings.append(f"检索结果相关性过低（最高 {best:.2f}）")
+        a.warnings.append("没有通过相关性与精确标识符检查的资料")
         return a
 
     # 拼上下文
@@ -265,16 +275,19 @@ def _answer_qa(r: RouteResult, question: str, index: BM25Index,
             a.sources.append({
                 "type": "chunk", "doc_title": c.doc_title,
                 "source_path": c.source_path, "page": c.page,
+                "source_url": c.source_url,
                 "score": round(s, 2), "text": c.text[:200],
             })
         return a
 
     a.text = text
-    a.confidence = min(0.9, 0.5 + best / (best + 10))
+    a.confidence = min(0.9, max(0.0, evidence_confidence))
+    a.refused = looks_refused(text)
     for c, s in usable:
         a.sources.append({
             "type": "chunk", "doc_title": c.doc_title,
             "source_path": c.source_path, "page": c.page,
+            "source_url": c.source_url,
             "score": round(s, 2), "text": c.text[:200],
         })
     return a
@@ -307,25 +320,48 @@ def looks_refused(text: str) -> bool:
 # ============================================================
 
 _PIPELINE: dict = {}
+from threading import RLock
+_PIPELINE_LOCK = RLock()
 
 
 def get_pipeline(llm_cfg: LLMConfig | None = None) -> dict:
-    """懒加载索引（10.8MB，每次请求都读太慢）。"""
-    if not _PIPELINE:
-        cfg = llm_cfg or LLMConfig()
-        idx = BM25Index.load(INDEX_PATH) if INDEX_PATH.exists() else None
-        _PIPELINE.update({"index": idx, "llm": cfg})
-    return _PIPELINE
+    """Reuse immutable readers until model, corpus or quota state changes."""
+    with _PIPELINE_LOCK:
+        # Explicit injected pipelines are used by SQL-only callers/tests.
+        if _PIPELINE and "model_version" not in _PIPELINE:
+            return _PIPELINE
+        store = get_model_store()
+        version = store.version()  # Capture before reading to detect concurrent publication.
+        if not _PIPELINE or version != _PIPELINE.get("model_version"):
+            cfg = _PIPELINE.get("llm") or llm_cfg or LLMConfig.from_settings()
+            bm25 = _PIPELINE.get("base_bm25")
+            if bm25 is None and INDEX_PATH.exists():
+                bm25 = BM25Index.load(INDEX_PATH)
+            index = store.get_index(bm25=bm25) if bm25 is not None else None
+            _PIPELINE.update(index=index, bm25=index.bm25 if index else bm25,
+                             base_bm25=bm25,
+                             base_index=HybridIndex(bm25) if bm25 else None,
+                             llm=cfg, upload_index_error="", model_version=version)
+        return _PIPELINE
+
+
+def refresh_live_index() -> None:
+    """Invalidate the reader after publishing text; no embedding HTTP call."""
+    with _PIPELINE_LOCK:
+        if _PIPELINE:
+            _PIPELINE["model_version"] = None
+    get_pipeline()
+
+
+def replace_live_index(index: HybridIndex) -> None:
+    """Compatibility for explicit legacy publishers; main readers use ModelStore."""
+    with _PIPELINE_LOCK:
+        _PIPELINE.update(index=index, bm25=index.bm25, upload_index_error="")
 
 
 def ask(question: str, llm_cfg: LLMConfig | None = None,
         top_k: int = 5, force_intent: str = "") -> Answer:
     """主入口：问一句，拿一个带出处的答案。"""
-    p = get_pipeline(llm_cfg)
-    if p["index"] is None:
-        raise RuntimeError(
-            f"索引不存在：{INDEX_PATH}\n先跑 scripts/step4_build_index.py")
-
     r = route(question)
     if force_intent:
         r = RouteResult(force_intent, r.confidence, r.models,
@@ -333,6 +369,7 @@ def ask(question: str, llm_cfg: LLMConfig | None = None,
 
     if r.intent == "param_query":
         return _answer_param(r, question)
+    p = get_pipeline(llm_cfg)
     if r.intent == "doc_qa":
         return _answer_qa(r, question, p["index"], p["llm"], top_k)
     # unclear → 默认走文档问答（更安全的默认值：检索不到会拒答）

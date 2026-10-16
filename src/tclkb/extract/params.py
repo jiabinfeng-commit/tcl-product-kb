@@ -85,6 +85,8 @@ class ParamRecord:
     table_source: str = ""       # grid | projection
     row: int = 0
     col: int = 0
+    source_bbox: list[float] | None = None
+    source_excerpt: str = ""
 
     confidence: float = 0.0
     warnings: list[str] = field(default_factory=list)
@@ -111,6 +113,10 @@ class ParamRecord:
             d["unit"] = self.unit
         if self.warnings:
             d["warnings"] = self.warnings
+        if self.source_bbox is not None:
+            d["source_bbox"] = self.source_bbox
+        if self.source_excerpt:
+            d["source_excerpt"] = self.source_excerpt
         return d
 
 
@@ -222,7 +228,7 @@ def split_models(cell_text: str, category_id: str,
     #   因为品类配置里有多条正则，有的会命中子串。
     #   取第一个的话，一条记录会被拆成 3 条，型号归属全错。
     #   **完整型号必然比它的片段长** —— 用长度做判据简单且可靠。
-    if whole and len(t) <= 24:
+    if whole and any(r.raw.strip().casefold() == t.casefold() for r in whole):
         return [max(whole, key=lambda r: len(r.normalized))]
 
     out: list[ModelRef] = []
@@ -249,11 +255,13 @@ def split_values(cell_text: str, n: int) -> tuple[list[str], str]:
     t = (cell_text or "").strip()
     if not t:
         return [], "empty"
+    # A single owner has one complete cell value. Spaces, commas and units
+    # are content (Mini LED, 65 W, SN,N,ST,T), not model alignment.
+    if n <= 1:
+        return [t], "one"
     parts = [p for p in SPLIT_RE.split(t) if p]
     if len(parts) <= 1:
         return ([t] if t else []), "one"
-    if n <= 1:
-        return parts, "one"
     if len(parts) == n:
         return parts, "match"
     return parts, "mismatch"
@@ -317,7 +325,10 @@ def _dedupe_value(v: str) -> str:
         return parts[0]
     # 偶数长度且前后半段完全相同
     n = len(t)
-    if n % 2 == 0 and t[: n // 2] == t[n // 2:]:
+    # Repeated digits are legitimate values: 55 inches, 2200 rpm. Only
+    # collapse joined copies when a unit/text marker proves a full token.
+    if (n % 2 == 0 and t[: n // 2] == t[n // 2:]
+            and re.search(r"[^\d.()+\-]", t[: n // 2])):
         return t[: n // 2]
     return t
 
@@ -558,7 +569,12 @@ def _make_record(m: ModelRef, cat: CategoryDef, key: str, param_raw: str,
         param_key=key, param_raw=param_raw, param_confidence=pconf,
         value_raw=value_raw, page=page, table_source=table.source,
         row=row, col=col,
+        source_excerpt=f"{m.raw} · {param_raw}：{value_raw}",
     )
+    cell = next((c for c in table.cells if c.row == row and c.col == col), None)
+    # 行级投影的 Cell 是用于对齐的锚点，并不是原文字符的完整边界。
+    if cell is not None and table.source != "line_projection":
+        rec.source_bbox = [cell.x0, cell.y0, cell.x1, cell.y1]
     if pdef is not None:
         nv = normalize_value(value_raw, pdef)
         rec.value_num = nv.value_num

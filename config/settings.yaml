@@ -34,30 +34,41 @@ storage:
     port: 19530
     collection: tcl_kb_chunks
 
-# ---------- 模型（本地已有，不重复下载） ----------
+# ---------- 模型（仅调用云端 API；不下载本地模型） ----------
 models:
   embedding:
-    name: BAAI/bge-small-zh-v1.5
-    local_path: ""            # 留空则从 ModelScope 拉取
-    device: auto              # auto | cpu | mps
+    provider: cloud
+    name: qwen3.7-text-embedding-flash
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key_env: DASHSCOPE_API_KEY
+    dimensions: 1024
+    batch_size: 20
+    timeout: 60
+    # 本应用的持久用量上限，不能代表云控制台实际剩余额度。
+    # 初次全量准备需在页面显式启动；切换模型不自动消耗额度。
+    token_budget: 1000000
   ner:
-    name: hfl/chinese-roberta-wwm-ext-large
-    local_path: ""
-    device: auto
+    provider: disabled       # 当前规则抽取无需 NER 模型，不下载或调用
+    name: unused
   generator:
-    name: Qwen/Qwen2.5-1.5B-Instruct
-    local_path: ""
-    device: auto
+    provider: cloud
+    name: glm-5
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key_env: DASHSCOPE_API_KEY
+    timeout: 60
 
 # ---------- 检索 ----------
 retrieval:
-  bm25_top_k: 20
-  vector_top_k: 20
+  bm25_top_k: 40
+  vector_top_k: 40
   fusion: rrf                # 目前只支持 rrf（Reciprocal Rank Fusion）
   rrf_k: 60
   rerank_top_k: 5
-  # 低于此分数判定为「无答案」，触发拒答
+  # 兼容旧 BM25 配置；RRF 分数不使用此比例作为相关性门限
   min_relevance_score: 0.35
+  # 原 qwen3.7 开发集校准阈值；flash 迁移保持固定并复测，不用测试集调参
+  min_similarity: 0.50
+  min_query_similarity: 0.60
 
 # ---------- 切块 ----------
 chunking:
@@ -67,8 +78,8 @@ chunking:
 
 # ---------- 环境约束（本机实测，别乱改） ----------
 runtime:
-  # HuggingFace 在本机不通，一律走 ModelScope
-  hf_endpoint: ""            # 保持为空 = 强制走 ModelScope
-  use_modelscope: true
+  # 模型统一走以上云端 API；不使用 HuggingFace / ModelScope 下载
+  hf_endpoint: ""
+  use_modelscope: false
   # 物理内存 16GB，OrbStack 会吃内存，跑训练前需先退出
   max_memory_gb: 16

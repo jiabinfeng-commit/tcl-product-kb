@@ -136,9 +136,9 @@ parameters:
     comparable: false
 
   - key: wash_spin
-    name: 洗涤/脱水
+    name: 洗涤/脱水容量
     value_type: text
-    aliases: ['洗涤/脱水', '洗涤脱水', '洗涤与脱水']
+    aliases: ['洗涤/脱水容量', '洗涤脱水容量', '洗涤与脱水容量']
     comparable: true
     description: 从说明书规格表补充的维度
 
@@ -150,10 +150,27 @@ parameters:
     description: 从说明书规格表补充的维度
 
   - key: power
-    name: 功率
+    name: 额定功率
     value_type: number
-    aliases: ['功率', '额定功率', '洗涤功率']
+    aliases: ['额定功率']
     unit: W
     normalized_unit: W
     comparable: true
     description: 从说明书规格表补充的维度
+
+
+  - key: heating_power
+    name: 洗涤加热功率
+    value_type: number
+    aliases: ['洗涤加热功率', '加热功率']
+    unit: W
+    normalized_unit: w
+    comparable: true
+    description: 加热阶段功率，不等同于整机额定功率或洗涤脱水功率
+
+  - key: wash_spin_power
+    name: 洗涤/脱水功率
+    value_type: text
+    aliases: ['洗涤/脱水功率', '洗涤脱水功率', '洗涤与脱水功率']
+    comparable: false
+    description: 原文成对功率完整保留，例如150/550W，不折算为单一功率

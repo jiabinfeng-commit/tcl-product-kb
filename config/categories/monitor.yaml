@@ -41,14 +41,16 @@ model_excludes: ['R32', 'R410A', 'R134A', 'R290', 'R600A', 'R404A', 'R407C', 'R2
 model_patterns:
   - name: tcl_monitor_pid
     description: 广告机/交互平板 PID 系列（PID43P20、PID75PF01，2026-10-15 语料实测 13 例）
-    regex: '(?<![0-9A-Za-z])(PID\d{2,3}[A-Z0-9]{1,8})(?![0-9A-Za-z])'
-    normalize_order: [1]
+    regex: '(?<![0-9A-Za-z])(PID)(\d{2,3})([A-Z0-9]{1,8})(?![0-9A-Za-z])'
+    normalize_order: [1, 2, 3]
+    size_group: 2
     examples: ["PID43P20", "PID75PF01", "PID85P60Q", "PID24P32M"]
 
   - name: tcl_monitor_ge
     description: GE 系列（GE55V9EG，语料实测 1 例，证据薄，误报时优先怀疑这条）
-    regex: '(?<![0-9A-Za-z])(GE\d{2}V\d[A-Z0-9]{0,4})(?![0-9A-Za-z])'
-    normalize_order: [1]
+    regex: '(?<![0-9A-Za-z])(GE)(\d{2})(V\d[A-Z0-9]{0,4})(?![0-9A-Za-z])'
+    normalize_order: [1, 2, 3]
+    size_group: 2
     examples: ["GE55V9EG"]
     caveat: 仅 1 个真实样本；与电视尺寸融合写法不同形（GE 前缀是区分点）
 

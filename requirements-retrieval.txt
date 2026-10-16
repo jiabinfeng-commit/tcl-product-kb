@@ -1,0 +1,4 @@
+# Cloud-vector storage/ranking uses NumPy. HTTPS and SQLite use the standard library.
+# Retained as a separate compatible entry point; the main requirements.txt includes it.
+numpy==2.5.4
+# No local model weights, torch, transformers, pymilvus, pgvector or jieba.

@@ -52,9 +52,14 @@ BLOCK_TAGS = {
     "td", "th", "tr", "table",
 }
 
+# Uploaded files are documents, so site-navigation guesses must not decide
+# which visible words survive. Void tags do not have closing partners.
+VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+DOCUMENT_BLOCK_TAGS = {"div", "section", "article", "main", "dl", "dt", "dd", "pre", "address", "header", "footer", "nav", "aside", "form", "label", "button", "select", "option"}
+
 
 class _Extractor(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, *, preserve_content: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self.blocks: list[Block] = []
         self.title = ""
@@ -67,21 +72,35 @@ class _Extractor(HTMLParser):
         self._row: list[str] = []
         self._cell: list[str] = []
         self._in_title = False
+        self.preserve_content = preserve_content
+        self._document_skip: list[str] = []
 
     # ---------- 标签开合 ----------
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
-        if tag in SKIP_TAGS:
-            self._skip_depth += 1
-            return
-        if self._skip_depth:
-            return
+        if self.preserve_content:
+            if self._document_skip:
+                if tag not in VOID_TAGS:
+                    self._document_skip.append(tag)
+                return
+            if tag in SKIP_TAGS:
+                self._document_skip = [tag]
+                return
+            if tag == "br":
+                (self._cell if self._in_table else self._buf).append("\n")
+                return
+        else:
+            if tag in SKIP_TAGS:
+                self._skip_depth += 1
+                return
+            if self._skip_depth:
+                return
 
-        attr_s = " ".join(f"{k}={v}" for k, v in attrs if v)
-        if tag in CONTAINER_SKIP_TAGS or SKIP_NAME_HINTS.search(attr_s):
-            self._skip_depth += 1
-            return
+            attr_s = " ".join(f"{k}={v}" for k, v in attrs if v)
+            if tag in CONTAINER_SKIP_TAGS or SKIP_NAME_HINTS.search(attr_s):
+                self._skip_depth += 1
+                return
 
         if tag == "title":
             self._in_title = True
@@ -89,6 +108,8 @@ class _Extractor(HTMLParser):
             return
 
         if tag == "table":
+            if self.preserve_content:
+                self._flush()
             self._in_table = True
             self._table_rows = []
             return
@@ -107,17 +128,27 @@ class _Extractor(HTMLParser):
         elif tag in ("p", "li", "blockquote", "figcaption"):
             self._flush()
             self._buf, self._buf_tag = [], tag
+        elif self.preserve_content and tag in DOCUMENT_BLOCK_TAGS:
+            self._flush()
+            self._buf, self._buf_tag = [], tag
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
-        if tag in SKIP_TAGS:
-            self._skip_depth = max(0, self._skip_depth - 1)
-            return
-        if self._skip_depth:
-            # 只有「排除容器自身的闭合」才减深度。
-            # ⚠️ 这里用简化策略：任意闭合都尝试减 1，因为不配对时会累积。
-            self._skip_depth = max(0, self._skip_depth - 1)
-            return
+        if self.preserve_content:
+            if self._document_skip:
+                if tag in self._document_skip:
+                    position = len(self._document_skip) - 1 - self._document_skip[::-1].index(tag)
+                    del self._document_skip[position:]
+                return
+        else:
+            if tag in SKIP_TAGS:
+                self._skip_depth = max(0, self._skip_depth - 1)
+                return
+            if self._skip_depth:
+                # 只有「排除容器自身的闭合」才减深度。
+                # ⚠️ 这里用简化策略：任意闭合都尝试减 1，因为不配对时会累积。
+                self._skip_depth = max(0, self._skip_depth - 1)
+                return
 
         if tag == "title":
             self._in_title = False
@@ -138,11 +169,11 @@ class _Extractor(HTMLParser):
                 self._in_table = False
             return
 
-        if re.fullmatch(r"h[1-6]", tag) or tag in ("p", "li", "blockquote", "figcaption"):
+        if re.fullmatch(r"h[1-6]", tag) or tag in ("p", "li", "blockquote", "figcaption") or (self.preserve_content and tag in DOCUMENT_BLOCK_TAGS):
             self._flush()
 
     def handle_data(self, data: str) -> None:
-        if self._skip_depth:
+        if self._skip_depth or self._document_skip:
             return
         if self._in_table:
             if self._cell is not None:
@@ -192,7 +223,7 @@ class _Extractor(HTMLParser):
         self.blocks.append(
             Block(
                 kind=BlockKind.TABLE,
-                text="\n".join(" | ".join(r) for r in body),
+                text="\n".join(" | ".join(r) for r in (rows if self.preserve_content else body)),
                 header=header,
                 rows=body,
                 order=len(self.blocks),
@@ -314,20 +345,30 @@ def parse_html(
     category_id: str | None = None,
     site_section: str = "",
     min_chars: int = 300,
+    preserve_content: bool = False,
 ) -> ParsedDoc:
-    """HTML 字符串 → ParsedDoc。"""
+    """HTML 字符串 → ParsedDoc。
 
-    ex = _Extractor()
+    Set preserve_content for user-uploaded documents: retain visible body text,
+    repeated/short fragments and content before headings. Website crawling keeps
+    its evaluated default de-shelling behavior. Neither mode indexes scripts,
+    styles, metadata or embedded media; original files remain separate evidence.
+    """
+
+    ex = _Extractor(preserve_content=preserve_content)
     try:
         ex.feed(html)
     except Exception:  # noqa: BLE001
         pass
     ex._flush()
 
-    blocks = _dedupe_repeated(ex.blocks)
-    blocks = _cut_before_title(blocks)
-    blocks = _dedupe_adjacent(blocks)
-    blocks = _drop_noise(blocks)
+    if preserve_content:
+        blocks = ex.blocks
+    else:
+        blocks = _dedupe_repeated(ex.blocks)
+        blocks = _cut_before_title(blocks)
+        blocks = _dedupe_adjacent(blocks)
+        blocks = _drop_noise(blocks)
 
     doc = ParsedDoc(
         source_url=source_url,

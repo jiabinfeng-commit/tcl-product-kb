@@ -1,0 +1,1371 @@
+{
+  "summary": {
+    "gold": 45,
+    "correct": 44,
+    "wrong": 0,
+    "missing": 1,
+    "old_gold": 13,
+    "cover_negatives": 15,
+    "elapsed": 32.682049791998
+  },
+  "results": [
+    {
+      "filename": "air_conditioner_KFR-72LW_KF21_B1.pdf",
+      "page": 32,
+      "gold_model": "KFR72LWKF21B1",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-72LW/KF21+B1",
+          "model_normalized": "KFR72LWKF21B1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "1",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            4
+          ],
+          "confidence": 0.4,
+          "value_text": "一级",
+          "source_bbox": [
+            66.19197845458984,
+            57.64065933227539,
+            267.3376159667969,
+            65.869384765625
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/KF21+B1；能效等级：1"
+        },
+        {
+          "model_raw": "KFR-72LW/KF21+B1",
+          "model_normalized": "KFR72LWKF21B1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)]",
+          "value_raw": "4.52",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.4,
+          "value_num": 4.52,
+          "value_text": "4.52",
+          "source_bbox": [
+            45.42449951171875,
+            66.5391616821289,
+            272.6156005859375,
+            74.52737426757812
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/KF21+B1；全年能源消耗效率APF[(W·h)/(W·h)]：4.52"
+        },
+        {
+          "model_raw": "KFR-72LW/KF21+B1",
+          "model_normalized": "KFR72LWKF21B1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量 (W)",
+          "value_raw": "7330",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            6,
+            5
+          ],
+          "confidence": 0.4,
+          "value_num": 7330.0,
+          "value_text": "7330.0w",
+          "unit": "w",
+          "source_bbox": [
+            58.26847839355469,
+            75.69058990478516,
+            273.38128662109375,
+            83.87640380859375
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/KF21+B1；额定制冷量 (W)：7330"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-72LW_YP7Ca_B1.pdf",
+      "page": 33,
+      "gold_model": "KFR72LWYP7CAB1",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-72LW/YP7Ca+B1",
+          "model_normalized": "KFR72LWYP7CAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "1",
+          "page": 33,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.316,
+          "value_text": "一级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            35.56610803604126,
+            81.57000732421875,
+            290.6241149902344,
+            93.97201538085938
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/YP7Ca+B1；能效等级：1"
+        },
+        {
+          "model_raw": "KFR-72LW/YP7Ca+B1",
+          "model_normalized": "KFR72LWYP7CAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)]",
+          "value_raw": "4.60",
+          "page": 33,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.35,
+          "value_num": 4.6,
+          "value_text": "4.6",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            35.56610803604126,
+            93.97201538085938,
+            290.6241149902344,
+            106.37301635742188
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/YP7Ca+B1；全年能源消耗效率APF[(W·h)/(W·h)]：4.60"
+        },
+        {
+          "model_raw": "KFR-72LW/YP7Ca+B1",
+          "model_normalized": "KFR72LWYP7CAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量(W）",
+          "value_raw": "7330",
+          "page": 33,
+          "table_source": "energy_label",
+          "cell": [
+            6,
+            1
+          ],
+          "confidence": 0.288,
+          "value_num": 7330.0,
+          "value_text": "7330.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            35.56610803604126,
+            106.37301635742188,
+            290.6241149902344,
+            118.7760009765625
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/YP7Ca+B1；额定制冷量(W）：7330"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-72LW_YP2Tc_B1.pdf",
+      "page": 20,
+      "gold_model": "KFR72LWYP2TCB1",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-72LW/YP2Tc+B1",
+          "model_normalized": "KFR72LWYP2TCB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "1",
+          "page": 20,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.309,
+          "value_text": "一级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            14.118895483016969,
+            99.72900390625,
+            382.62281468709307,
+            109.083984375
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/YP2Tc+B1；能效等级：1"
+        },
+        {
+          "model_raw": "KFR-72LW/YP2Tc+B1",
+          "model_normalized": "KFR72LWYP2TCB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)】",
+          "value_raw": "4.43",
+          "page": 20,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.348,
+          "value_num": 4.43,
+          "value_text": "4.43",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            14.118895483016969,
+            109.083984375,
+            382.62281468709307,
+            118.43798828125
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/YP2Tc+B1；全年能源消耗效率APF[(W·h)/(W·h)】：4.43"
+        },
+        {
+          "model_raw": "KFR-72LW/YP2Tc+B1",
+          "model_normalized": "KFR72LWYP2TCB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量（W）",
+          "value_raw": "7320",
+          "page": 20,
+          "table_source": "energy_label",
+          "cell": [
+            6,
+            1
+          ],
+          "confidence": 0.339,
+          "value_num": 7320.0,
+          "value_text": "7320.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            14.118895483016969,
+            118.43798828125,
+            382.62281468709307,
+            127.7919921875
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/YP2Tc+B1；额定制冷量（W）：7320"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-80LW_RQ2Ea_B1.pdf",
+      "page": 32,
+      "gold_model": "KFR80LWRQ2EAB1",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-80LW/RQ2Ea+B1",
+          "model_normalized": "KFR80LWRQ2EAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "1",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            3,
+            1
+          ],
+          "confidence": 0.302,
+          "value_text": "一级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.68530502319336,
+            57.248287200927734,
+            345.83216181216034,
+            66.602294921875
+          ],
+          "source_excerpt": "整机型号 KFR-80LW/RQ2Ea+B1；能效等级：1"
+        },
+        {
+          "model_raw": "KFR-80LW/RQ2Ea+B1",
+          "model_normalized": "KFR80LWRQ2EAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W· h)]",
+          "value_raw": "4.45",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.34,
+          "value_num": 4.45,
+          "value_text": "4.45",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.68530502319336,
+            66.602294921875,
+            345.83216181216034,
+            75.956298828125
+          ],
+          "source_excerpt": "整机型号 KFR-80LW/RQ2Ea+B1；全年能源消耗效率APF[(W·h)/(W· h)]：4.45"
+        },
+        {
+          "model_raw": "KFR-80LW/RQ2Ea+B1",
+          "model_normalized": "KFR80LWRQ2EAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量（W）",
+          "value_raw": "8000",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.338,
+          "value_num": 8000.0,
+          "value_text": "8000.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.68530502319336,
+            75.956298828125,
+            345.83216181216034,
+            84.998779296875
+          ],
+          "source_excerpt": "整机型号 KFR-80LW/RQ2Ea+B1；额定制冷量（W）：8000"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-51LW_JV2Ea_B2.pdf",
+      "page": 32,
+      "gold_model": "KFR51LWJV2EAB2",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-51LW/JV2Ea+B2",
+          "model_normalized": "KFR51LWJV2EAB2",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "2",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            3,
+            1
+          ],
+          "confidence": 0.303,
+          "value_text": "二级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.76269515991211,
+            60.05197525024414,
+            345.909241027832,
+            70.82400512695312
+          ],
+          "source_excerpt": "整机型号 KFR-51LW/JV2Ea+B2；能效等级：2"
+        },
+        {
+          "model_raw": "KFR-51LW/JV2Ea+B2",
+          "model_normalized": "KFR51LWJV2EAB2",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)]",
+          "value_raw": "4.30",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.345,
+          "value_num": 4.3,
+          "value_text": "4.3",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.76269515991211,
+            70.82400512695312,
+            345.909241027832,
+            81.59500122070312
+          ],
+          "source_excerpt": "整机型号 KFR-51LW/JV2Ea+B2；全年能源消耗效率APF[(W·h)/(W·h)]：4.30"
+        },
+        {
+          "model_raw": "KFR-51LW/JV2Ea+B2",
+          "model_normalized": "KFR51LWJV2EAB2",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量（W）",
+          "value_raw": "5130",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.332,
+          "value_num": 5130.0,
+          "value_text": "5130.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.76269515991211,
+            81.59500122070312,
+            345.909241027832,
+            92.36740112304688
+          ],
+          "source_excerpt": "整机型号 KFR-51LW/JV2Ea+B2；额定制冷量（W）：5130"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-51L_AD5a_B1_____.pdf",
+      "page": 32,
+      "gold_model": "KFR51LWAD5AB1",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-51LW/AD5a+B1",
+          "model_normalized": "KFR51LWAD5AB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "1",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            4
+          ],
+          "confidence": 0.4,
+          "value_text": "一级",
+          "source_bbox": [
+            59.378944396972656,
+            70.1238784790039,
+            270.5307922363281,
+            78.59612274169922
+          ],
+          "source_excerpt": "整机型号 KFR-51LW/AD5a+B1；能效等级：1"
+        },
+        {
+          "model_raw": "KFR-51LW/AD5a+B1",
+          "model_normalized": "KFR51LWAD5AB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)]",
+          "value_raw": "4.95",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.4,
+          "value_num": 4.95,
+          "value_text": "4.95",
+          "source_bbox": [
+            32.87090301513672,
+            81.11957550048828,
+            275.07440185546875,
+            89.5918197631836
+          ],
+          "source_excerpt": "整机型号 KFR-51LW/AD5a+B1；全年能源消耗效率APF[(W·h)/(W·h)]：4.95"
+        },
+        {
+          "model_raw": "KFR-51LW/AD5a+B1",
+          "model_normalized": "KFR51LWAD5AB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量 (W)",
+          "value_raw": "5220",
+          "page": 32,
+          "table_source": "energy_label",
+          "cell": [
+            6,
+            5
+          ],
+          "confidence": 0.4,
+          "value_num": 5220.0,
+          "value_text": "5220.0w",
+          "unit": "w",
+          "source_bbox": [
+            50.23320007324219,
+            92.11014556884766,
+            276.02557373046875,
+            100.58531951904297
+          ],
+          "source_excerpt": "整机型号 KFR-51LW/AD5a+B1；额定制冷量 (W)：5220"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-72LW_KD11_B1.pdf",
+      "page": 37,
+      "gold_model": "KFR72LWKD11B1",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-72LW/KD11+B1",
+          "model_normalized": "KFR72LWKD11B1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "1",
+          "page": 37,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            4
+          ],
+          "confidence": 0.4,
+          "value_text": "一级",
+          "source_bbox": [
+            66.19197845458984,
+            57.64065933227539,
+            267.3357238769531,
+            65.869384765625
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/KD11+B1；能效等级：1"
+        },
+        {
+          "model_raw": "KFR-72LW/KD11+B1",
+          "model_normalized": "KFR72LWKD11B1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)]",
+          "value_raw": "4.52",
+          "page": 37,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.4,
+          "value_num": 4.52,
+          "value_text": "4.52",
+          "source_bbox": [
+            45.42449951171875,
+            66.5391616821289,
+            272.61370849609375,
+            74.52737426757812
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/KD11+B1；全年能源消耗效率APF[(W·h)/(W·h)]：4.52"
+        },
+        {
+          "model_raw": "KFR-72LW/KD11+B1",
+          "model_normalized": "KFR72LWKD11B1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量 (W)",
+          "value_raw": "7330",
+          "page": 37,
+          "table_source": "energy_label",
+          "cell": [
+            6,
+            5
+          ],
+          "confidence": 0.4,
+          "value_num": 7330.0,
+          "value_text": "7330.0w",
+          "unit": "w",
+          "source_bbox": [
+            58.26847839355469,
+            75.69058990478516,
+            273.4007568359375,
+            83.87640380859375
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/KD11+B1；额定制冷量 (W)：7330"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-72LW_KP61_B1.pdf",
+      "page": 29,
+      "gold_model": "KFR72LWKP61B1",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-72LW/KP61+B1",
+          "model_normalized": "KFR72LWKP61B1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "1",
+          "page": 29,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.307,
+          "value_text": "一级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            32.60963137700008,
+            85.07501220703125,
+            268.1659851074219,
+            97.47702026367188
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/KP61+B1；能效等级：1"
+        },
+        {
+          "model_raw": "KFR-72LW/KP61+B1",
+          "model_normalized": "KFR72LWKP61B1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)]",
+          "value_raw": "4.80",
+          "page": 29,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.357,
+          "value_num": 4.8,
+          "value_text": "4.8",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            32.60963137700008,
+            97.47702026367188,
+            268.1659851074219,
+            109.87802124023438
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/KP61+B1；全年能源消耗效率APF[(W·h)/(W·h)]：4.80"
+        },
+        {
+          "model_raw": "KFR-72LW/KP61+B1",
+          "model_normalized": "KFR72LWKP61B1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量(W）",
+          "value_raw": "7330",
+          "page": 29,
+          "table_source": "energy_label",
+          "cell": [
+            6,
+            1
+          ],
+          "confidence": 0.302,
+          "value_num": 7330.0,
+          "value_text": "7330.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            32.60963137700008,
+            109.87802124023438,
+            268.1659851074219,
+            122.280029296875
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/KP61+B1；额定制冷量(W）：7330"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-72LW_RD1Ca_B1.pdf",
+      "page": 36,
+      "gold_model": "KFR72LWRD1CAB1",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-72LW/RD1Ca+B1",
+          "model_normalized": "KFR72LWRD1CAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "1",
+          "page": 36,
+          "table_source": "energy_label",
+          "cell": [
+            3,
+            1
+          ],
+          "confidence": 0.3,
+          "value_text": "一级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            23.086521215024202,
+            56.50509262084961,
+            346.2333846382473,
+            65.86007690429688
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/RD1Ca+B1；能效等级：1"
+        },
+        {
+          "model_raw": "KFR-72LW/RD1Ca+B1",
+          "model_normalized": "KFR72LWRD1CAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)]",
+          "value_raw": "4.60",
+          "page": 36,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.344,
+          "value_num": 4.6,
+          "value_text": "4.6",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            23.086521215024202,
+            65.86007690429688,
+            346.2333846382473,
+            75.21408081054688
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/RD1Ca+B1；全年能源消耗效率APF[(W·h)/(W·h)]：4.60"
+        },
+        {
+          "model_raw": "KFR-72LW/RD1Ca+B1",
+          "model_normalized": "KFR72LWRD1CAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量（W）",
+          "value_raw": "7330",
+          "page": 36,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.358,
+          "value_num": 7330.0,
+          "value_text": "7330.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            23.086521215024202,
+            75.21408081054688,
+            346.2333846382473,
+            84.25558471679688
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/RD1Ca+B1；额定制冷量（W）：7330"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-72LW_RT2Ea_B1.pdf",
+      "page": 31,
+      "gold_model": "KFR72LWRT2EAB1",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-72LW/RT2Ea+B1",
+          "model_normalized": "KFR72LWRT2EAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "1",
+          "page": 31,
+          "table_source": "energy_label",
+          "cell": [
+            3,
+            1
+          ],
+          "confidence": 0.302,
+          "value_text": "一级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.68530502319336,
+            57.248287200927734,
+            345.83216181216034,
+            66.60330200195312
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/RT2Ea+B1；能效等级：1"
+        },
+        {
+          "model_raw": "KFR-72LW/RT2Ea+B1",
+          "model_normalized": "KFR72LWRT2EAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W· h)]",
+          "value_raw": "4.80",
+          "page": 31,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.352,
+          "value_num": 4.8,
+          "value_text": "4.8",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.68530502319336,
+            66.60330200195312,
+            345.83216181216034,
+            75.95730590820312
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/RT2Ea+B1；全年能源消耗效率APF[(W·h)/(W· h)]：4.80"
+        },
+        {
+          "model_raw": "KFR-72LW/RT2Ea+B1",
+          "model_normalized": "KFR72LWRT2EAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量（W）",
+          "value_raw": "7330",
+          "page": 31,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.349,
+          "value_num": 7330.0,
+          "value_text": "7330.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.68530502319336,
+            75.95730590820312,
+            345.83216181216034,
+            84.998779296875
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/RT2Ea+B1；额定制冷量（W）：7330"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-72LW_YP7Cb_B1.pdf",
+      "page": 33,
+      "gold_model": "KFR72LWYP7CBB1",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFR-72LW/YP7Cb+B1",
+          "model_normalized": "KFR72LWYP7CBB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "1",
+          "page": 33,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.284,
+          "value_text": "一级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            32.419373226165774,
+            85.07501220703125,
+            287.4784851074219,
+            97.47702026367188
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/YP7Cb+B1；能效等级：1"
+        },
+        {
+          "model_raw": "KFR-72LW/YP7Cb+B1",
+          "model_normalized": "KFR72LWYP7CBB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)]",
+          "value_raw": "4.60",
+          "page": 33,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.347,
+          "value_num": 4.6,
+          "value_text": "4.6",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            32.419373226165774,
+            97.47702026367188,
+            287.4784851074219,
+            109.87802124023438
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/YP7Cb+B1；全年能源消耗效率APF[(W·h)/(W·h)]：4.60"
+        },
+        {
+          "model_raw": "KFR-72LW/YP7Cb+B1",
+          "model_normalized": "KFR72LWYP7CBB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量(W）",
+          "value_raw": "7330",
+          "page": 33,
+          "table_source": "energy_label",
+          "cell": [
+            6,
+            1
+          ],
+          "confidence": 0.312,
+          "value_num": 7330.0,
+          "value_text": "7330.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            32.419373226165774,
+            109.87802124023438,
+            287.4784851074219,
+            122.280029296875
+          ],
+          "source_excerpt": "整机型号 KFR-72LW/YP7Cb+B1；额定制冷量(W）：7330"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFRd-120LW_DBp-F11S_B2.pdf",
+      "page": 26,
+      "gold_model": "KFRD120LWDBPF11SB2",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFRd-120LW/DBp-F11S+B2",
+          "model_normalized": "KFRD120LWDBPF11SB2",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "2",
+          "page": 26,
+          "table_source": "energy_label",
+          "cell": [
+            3,
+            1
+          ],
+          "confidence": 0.327,
+          "value_text": "二级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.68530502319336,
+            57.24850082397461,
+            345.83216181216034,
+            66.60299682617188
+          ],
+          "source_excerpt": "整机型号 KFRd-120LW/DBp-F11S+B2；能效等级：2"
+        },
+        {
+          "model_raw": "KFRd-120LW/DBp-F11S+B2",
+          "model_normalized": "KFRD120LWDBPF11SB2",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)]",
+          "value_raw": "3.93",
+          "page": 26,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.345,
+          "value_num": 3.93,
+          "value_text": "3.93",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.68530502319336,
+            66.60299682617188,
+            345.83216181216034,
+            75.95700073242188
+          ],
+          "source_excerpt": "整机型号 KFRd-120LW/DBp-F11S+B2；全年能源消耗效率APF[(W·h)/(W·h)]：3.93"
+        },
+        {
+          "model_raw": "KFRd-120LW/DBp-F11S+B2",
+          "model_normalized": "KFRD120LWDBPF11SB2",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量（W）",
+          "value_raw": "12050",
+          "page": 26,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.347,
+          "value_num": 12050.0,
+          "value_text": "12050.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.68530502319336,
+            75.95700073242188,
+            345.83216181216034,
+            84.99899291992188
+          ],
+          "source_excerpt": "整机型号 KFRd-120LW/DBp-F11S+B2；额定制冷量（W）：12050"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFRd-51LW_DBp-MC21_B3.pdf",
+      "page": 34,
+      "gold_model": "KFRD51LWDBPMC21B3",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFRd-51LW/DBp-MC21+B3",
+          "model_normalized": "KFRD51LWDBPMC21B3",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "3",
+          "page": 34,
+          "table_source": "energy_label",
+          "cell": [
+            3,
+            1
+          ],
+          "confidence": 0.282,
+          "value_text": "三级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.685410652160645,
+            60.79129409790039,
+            345.8319479370117,
+            71.56320190429688
+          ],
+          "source_excerpt": "整机型号 KFRd-51LW/DBp-MC21+B3；能效等级：3"
+        },
+        {
+          "model_raw": "KFRd-51LW/DBp-MC21+B3",
+          "model_normalized": "KFRD51LWDBPMC21B3",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)]】",
+          "value_raw": "3.83",
+          "page": 34,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.358,
+          "value_num": 3.83,
+          "value_text": "3.83",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.685410652160645,
+            71.56320190429688,
+            345.8319479370117,
+            82.33419799804688
+          ],
+          "source_excerpt": "整机型号 KFRd-51LW/DBp-MC21+B3；全年能源消耗效率APF[(W·h)/(W·h)]】：3.83"
+        },
+        {
+          "model_raw": "KFRd-51LW/DBp-MC21+B3",
+          "model_normalized": "KFRD51LWDBPMC21B3",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量（W）",
+          "value_raw": "5130",
+          "page": 34,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.343,
+          "value_num": 5130.0,
+          "value_text": "5130.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.685410652160645,
+            82.33419799804688,
+            345.8319479370117,
+            93.107177734375
+          ],
+          "source_excerpt": "整机型号 KFRd-51LW/DBp-MC21+B3；额定制冷量（W）：5130"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFRd-51LW_D-ME11Bp_B3_.pdf",
+      "page": 34,
+      "gold_model": "KFRD51LWDME11BPB3",
+      "correct": 3,
+      "wrong": [],
+      "missing": [],
+      "records": [
+        {
+          "model_raw": "KFRd-51LW/D-ME11Bp(B3)",
+          "model_normalized": "KFRD51LWDME11BPB3",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "energy_level",
+          "param_raw": "能效等级",
+          "value_raw": "3",
+          "page": 34,
+          "table_source": "energy_label",
+          "cell": [
+            3,
+            1
+          ],
+          "confidence": 0.282,
+          "value_text": "三级",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.685410652160645,
+            60.79129409790039,
+            345.8319479370117,
+            71.56320190429688
+          ],
+          "source_excerpt": "整机型号 KFRd-51LW/D-ME11Bp(B3)；能效等级：3"
+        },
+        {
+          "model_raw": "KFRd-51LW/D-ME11Bp(B3)",
+          "model_normalized": "KFRD51LWDME11BPB3",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)】",
+          "value_raw": "3.83",
+          "page": 34,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.364,
+          "value_num": 3.83,
+          "value_text": "3.83",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.685410652160645,
+            71.56320190429688,
+            345.8319479370117,
+            82.335205078125
+          ],
+          "source_excerpt": "整机型号 KFRd-51LW/D-ME11Bp(B3)；全年能源消耗效率APF[(W·h)/(W·h)】：3.83"
+        },
+        {
+          "model_raw": "KFRd-51LW/D-ME11Bp(B3)",
+          "model_normalized": "KFRD51LWDME11BPB3",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量（W）",
+          "value_raw": "5130",
+          "page": 34,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.343,
+          "value_num": 5130.0,
+          "value_text": "5130.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.685410652160645,
+            82.335205078125,
+            345.8319479370117,
+            93.107177734375
+          ],
+          "source_excerpt": "整机型号 KFRd-51LW/D-ME11Bp(B3)；额定制冷量（W）：5130"
+        }
+      ]
+    },
+    {
+      "filename": "air_conditioner_KFR-80LW_YP1Ca_B1.pdf",
+      "page": 16,
+      "gold_model": "KFR80LWYP1CAB1",
+      "correct": 2,
+      "wrong": [],
+      "missing": [
+        "energy_level"
+      ],
+      "records": [
+        {
+          "model_raw": "KFR-80LW/YP1Ca+B1",
+          "model_normalized": "KFR80LWYP1CAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "apf",
+          "param_raw": "全年能源消耗效率APF[(W·h)/(W·h)】",
+          "value_raw": "4.45",
+          "page": 16,
+          "table_source": "energy_label",
+          "cell": [
+            4,
+            1
+          ],
+          "confidence": 0.357,
+          "value_num": 4.45,
+          "value_text": "4.45",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.724484680175784,
+            83.94732666015625,
+            363.9802004394531,
+            93.6373291015625
+          ],
+          "source_excerpt": "整机型号 KFR-80LW/YP1Ca+B1；全年能源消耗效率APF[(W·h)/(W·h)】：4.45"
+        },
+        {
+          "model_raw": "KFR-80LW/YP1Ca+B1",
+          "model_normalized": "KFR80LWYP1CAB1",
+          "series": "",
+          "category_id": "air_conditioner",
+          "param_key": "cooling_capacity_w",
+          "param_raw": "额定制冷量（W）",
+          "value_raw": "8100",
+          "page": 16,
+          "table_source": "energy_label",
+          "cell": [
+            5,
+            1
+          ],
+          "confidence": 0.329,
+          "value_num": 8100.0,
+          "value_text": "8100.0w",
+          "unit": "w",
+          "warnings": [
+            "标签或值由格子OCR识别，保留原始页与坐标"
+          ],
+          "source_bbox": [
+            22.724484680175784,
+            93.6373291015625,
+            363.9802004394531,
+            103.32772827148438
+          ],
+          "source_excerpt": "整机型号 KFR-80LW/YP1Ca+B1；额定制冷量（W）：8100"
+        }
+      ]
+    }
+  ]
+}

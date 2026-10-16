@@ -1,0 +1,8 @@
+# Optional scanned-PDF OCR, verified with existing RapidOCR ONNX assets.
+# Install the base requirements.txt first. This is not a local LLM/embedding stack.
+# Installing packages is distinct from downloading weights; application policy permits
+# only the existing OCR assets and must not silently fetch new models.
+rapidocr-onnxruntime==1.2.3
+onnxruntime==1.31.0
+opencv-python==5.0.0.93
+Pillow==12.3.0

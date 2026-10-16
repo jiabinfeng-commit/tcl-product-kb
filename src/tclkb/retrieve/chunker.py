@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..ingest.uif import Block, BlockKind, ParsedDoc
 
@@ -301,4 +301,25 @@ def chunk_document(
             with_ol.append(c)
         chunks = with_ol
 
+    return chunks
+
+
+def chunk_document_by_page(doc: ParsedDoc, **kwargs) -> list[Chunk]:
+    """Keep physical page boundaries, including overlap, for new uploads.
+
+    The evaluated legacy corpus is unchanged. A chunk with one page field must
+    never contain evidence from another page, even when either page is short.
+    Unpaged formats retain the normal structure-aware splitting behavior.
+    """
+    chunks: list[Chunk] = []
+    group: list[Block] = []
+    for block in doc.blocks:
+        if group and block.page != group[-1].page:
+            chunks.extend(chunk_document(replace(doc, blocks=group), **kwargs))
+            group = []
+        group.append(block)
+    if group:
+        chunks.extend(chunk_document(replace(doc, blocks=group), **kwargs))
+    for order, chunk in enumerate(chunks):
+        chunk.order = order
     return chunks

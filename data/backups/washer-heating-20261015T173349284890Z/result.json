@@ -1,0 +1,66 @@
+{
+  "apply": true,
+  "changes": [
+    {
+      "id": 645,
+      "model": "XQG100-P300BD",
+      "value_raw": "1750W",
+      "source_path": "data/raw/manuals/washer_XQG100-P600HB.pdf",
+      "page": 24,
+      "from": "power",
+      "to": "heating_power"
+    },
+    {
+      "id": 650,
+      "model": "XQG100-P600HB",
+      "value_raw": "1750W",
+      "source_path": "data/raw/manuals/washer_XQG100-P600HB.pdf",
+      "page": 24,
+      "from": "power",
+      "to": "heating_power"
+    },
+    {
+      "id": 659,
+      "model": "XQG100-T700BH",
+      "value_raw": "1760W",
+      "source_path": "data/raw/manuals/washer_XQG90-T700BH.pdf",
+      "page": 22,
+      "from": "power",
+      "to": "heating_power"
+    },
+    {
+      "id": 665,
+      "model": "XQG90-T700BH",
+      "value_raw": "1750W",
+      "source_path": "data/raw/manuals/washer_XQG90-T700BH.pdf",
+      "page": 22,
+      "from": "power",
+      "to": "heating_power"
+    },
+    {
+      "id": 672,
+      "model": "XQG90-U5",
+      "value_raw": "1800W",
+      "source_path": "data/raw/manuals/washer_XQG90-U5.pdf",
+      "page": 22,
+      "from": "power",
+      "to": "heating_power"
+    },
+    {
+      "id": 677,
+      "model": "XQG120-U5",
+      "value_raw": "1850W",
+      "source_path": "data/raw/manuals/washer_XQG90-U5.pdf",
+      "page": 22,
+      "from": "power",
+      "to": "heating_power"
+    }
+  ],
+  "skipped_ids": [],
+  "count": 365,
+  "before_sha256": "8a50bc8da1ed45f8111f57b2f2d5716f9d5418a5facde33cdc8bf7968da9dfbf",
+  "backup": "data/backups/washer-heating-20261015T173349284890Z",
+  "after_sha256": "1c473edfb7bacf94f5a677132176d2827e75df84b3520bee7695dc63af3ab4ed",
+  "only_approved_keys_changed": true,
+  "all_values_and_sources_preserved": true
+}

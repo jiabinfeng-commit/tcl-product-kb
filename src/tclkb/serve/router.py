@@ -123,6 +123,18 @@ def route(question: str, registry=None,
 
     # ① 型号
     models = resolve(question, source_section=source_section)
+    from ..retrieve.hybrid import fault_codes, is_fault_model
+    codes = fault_codes(question)
+    models = [m for m in models if m.normalized not in codes and not is_fault_model(m.raw,codes)]
+    models = [m for m in models if not any(
+        m.normalized != other.normalized and m.normalized in other.normalized
+        for other in models)]
+    if codes:
+        # E5/E6 are fault codes in this context, not short TV model names.
+        # Explicit category words outrank the weak shape of a fault code.
+        category = reg.match_text(question) or (models[0].category_id if models else "")
+        return RouteResult("doc_qa", 0.9, models, category, [], [],
+                           "故障码精确检索，按明确品类过滤")
     # ② 参数词
     # ⚠️ 必须**限定到型号对应品类**再匹配参数（实测踩的坑）：
     #    问「55T7E 的音频**功率**是多少」，

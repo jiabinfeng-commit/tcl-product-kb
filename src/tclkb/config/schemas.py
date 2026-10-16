@@ -267,8 +267,25 @@ class StorageConfig(BaseModel):
 
 class ModelConfig(BaseModel):
     name: str
+    provider: Literal["cloud", "disabled"] = "disabled"
+    base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    api_key_env: str = "DASHSCOPE_API_KEY"
+    dimensions: int = Field(1024, ge=1)
+    batch_size: int = Field(20, ge=1, le=20)
+    timeout: float = Field(60.0, gt=0)
+    token_budget: int = Field(1_000_000, ge=0)
+    budget_scope: str = ""
+    budget_ledger: str = ""
+    # Kept only for old config compatibility; no runtime loads local weights.
     local_path: str = ""
     device: Literal["auto", "cpu", "mps", "cuda"] = "auto"
+
+    @model_validator(mode="after")
+    def _cloud_endpoint(self) -> "ModelConfig":
+        if self.provider == "cloud" and (not self.name or not self.api_key_env
+                                          or not self.base_url.startswith("https://")):
+            raise ValueError("云模型需配置 name、HTTPS base_url 与 api_key_env")
+        return self
 
 
 class ModelsConfig(BaseModel):
@@ -278,12 +295,14 @@ class ModelsConfig(BaseModel):
 
 
 class RetrievalConfig(BaseModel):
-    bm25_top_k: int = Field(20, ge=1)
-    vector_top_k: int = Field(20, ge=1)
+    bm25_top_k: int = Field(40, ge=1)
+    vector_top_k: int = Field(40, ge=1)
     fusion: Literal["rrf"] = "rrf"
     rrf_k: int = Field(60, ge=1)
     rerank_top_k: int = Field(5, ge=1)
     min_relevance_score: float = Field(0.35, ge=0.0, le=1.0)
+    min_similarity: float = Field(0.50, ge=-1.0, le=1.0)
+    min_query_similarity: float = Field(0.60, ge=-1.0, le=1.0)
 
 
 class ChunkingConfig(BaseModel):

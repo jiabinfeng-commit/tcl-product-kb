@@ -160,7 +160,7 @@ _FULLWIDTH_NUM = str.maketrans("０１２３４５６７８９．", "0123456789.
 
 # 抓「数值 + 可选单位」：12 / 1.5 / 10万 / 144Hz / 1000nit
 NUM_UNIT = re.compile(
-    r"([0-9]+(?:\.[0-9]+)?)\s*"
+    r"([+-]?[0-9]+(?:\.[0-9]+)?)\s*"
     r"(万|千|[A-Za-z]{1,4}|[μu]?[A-Za-z]{1,3}|㎡|平方米|平米|英寸|[吋寸升瓦帕匹赫分贝毫秒月]|个月)?"
 )
 
@@ -190,8 +190,26 @@ def normalize_value(raw: str, pdef: ParameterDef) -> NormalizedValue:
     if not out.value_raw:
         return out
     text = out.value_raw
+    # Compare source and schema through the SAME explicit unit alias map.
+    # Do not lowercase arbitrary SI prefixes: mW/kW still require conversion.
+    target_unit = UNIT_ALIASES.get(pdef.normalized_unit, pdef.normalized_unit)
 
     if pdef.value_type in (ValueType.NUMBER, ValueType.INTEGER):
+        # AD5a 说明书 p32 的适用面积是 22-32，不能截成单值 22。
+        # 没有区间字段时保留完整原文，避免筛选/对比把下限当精确值。
+        interval = re.fullmatch(
+            r"\s*\d+(?:\.\d+)?\s*[-~～—至]\s*\d+(?:\.\d+)?\s*([A-Za-z0-9㎡℃°/²]*)", text)
+        if interval:
+            unit_raw = interval.group(1)
+            std = UNIT_ALIASES.get(unit_raw) or UNIT_ALIASES.get(unit_raw.lower()) if unit_raw else None
+            out.unit = std or unit_raw or target_unit or ""
+            if unit_raw and not std:
+                out.warnings.append(f"未知单位「{unit_raw}」")
+            elif std and target_unit and std != target_unit and not pdef.dimensionless:
+                out.warnings.append(f"单位不一致：值={std} 期望={target_unit}（未做换算）")
+            out.value_text = text + (pdef.unit or "" if not unit_raw else "")
+            out.warnings.append("范围值保留原文，未折算为单值")
+            return out
         # ⚠️ 先处理「N*M」乘法规格（实测踩的坑）：
         #    电视音响功率写成 `2*10W(±15%)`（2 个 10W 喇叭 = 20W）。
         #    初版的正则只匹配到第一个数字 → 归一化成 `2.0w`，
@@ -204,9 +222,11 @@ def normalize_value(raw: str, pdef: ParameterDef) -> NormalizedValue:
             num = a * b
             std = UNIT_ALIASES.get(unit_raw) or UNIT_ALIASES.get(unit_raw.lower())
             out.value_num = int(num) if pdef.value_type is ValueType.INTEGER else num
-            out.unit = std or (unit_raw or (pdef.normalized_unit or "" if not pdef.dimensionless else ""))
+            out.unit = std or (unit_raw or (target_unit or "" if not pdef.dimensionless else ""))
             if not std and unit_raw:
                 out.warnings.append(f"未知单位「{unit_raw}」")
+            if target_unit and std and std != target_unit and not pdef.dimensionless:
+                out.warnings.append(f"单位不一致：值={std} 期望={target_unit}（未做换算）")
             out.value_text = f"{out.value_num:g}{out.unit}"
             out.warnings.append(f"乘法规格 {a}×{b} → {out.value_num:g}")
             return out
@@ -217,7 +237,7 @@ def normalize_value(raw: str, pdef: ParameterDef) -> NormalizedValue:
             cjk = next((c for c in CJK_NUMERALS if c in text), None)
             if cjk:
                 out.value_num = CJK_NUMERALS[cjk]
-                out.unit = pdef.normalized_unit or ""
+                out.unit = target_unit or ""
                 out.value_text = f"{out.value_num:g}{out.unit}"
                 out.warnings.append(f"中文数词「{cjk}」→ {out.value_num:g}（近似）")
                 return out
@@ -238,15 +258,15 @@ def normalize_value(raw: str, pdef: ParameterDef) -> NormalizedValue:
             if std:
                 out.unit = std
                 # 参数自带目标单位时，检查是否一致
-                want = pdef.normalized_unit
+                want = target_unit
                 if want and std != want and not pdef.dimensionless:
                     out.warnings.append(f"单位不一致：值={std} 期望={want}（未做换算）")
             else:
                 out.warnings.append(f"未知单位「{unit_raw}」")
                 out.unit = unit_raw
-        elif pdef.normalized_unit and not pdef.dimensionless:
+        elif target_unit and not pdef.dimensionless:
             # 没写单位 —— 如果参数自带单位，认为就是那个单位（说明书表格里常见）
-            out.unit = pdef.normalized_unit
+            out.unit = target_unit
             out.warnings.append("原文未给单位，按参数定义单位填充")
 
         out.value_num = int(num) if pdef.value_type is ValueType.INTEGER else num

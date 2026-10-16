@@ -24,6 +24,7 @@ Step 3 · 把抽取出的参数写入 PostgreSQL。
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from collections import Counter
@@ -53,18 +54,23 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--max-docs", type=int, default=0)
+    ap.add_argument("--category", default="", help="仅处理指定品类")
+    ap.add_argument("--report", type=Path, help="保存本次抽取记录，便于独立核验")
     args = ap.parse_args()
 
     import pymupdf
 
     from tclkb.config.loader import get_registry
     from tclkb.extract.line_table import extract_line_tables
+    from tclkb.extract.energy_label import extract_energy_params
     from tclkb.extract.params import extract_table_params
     from tclkb.extract.table import extract_tables
     from tclkb.normalize.model import resolve
     from tclkb.storage import pg
 
     reg = get_registry()
+    if args.category and args.category not in reg.ids:
+        ap.error(f"未知品类：{args.category}")
     pg.load_env()
 
     print(f"\n{'#' * 74}\n#  Step 3 · 参数入库\n{'#' * 74}\n")
@@ -74,11 +80,13 @@ def main() -> int:
     #    "用来源标签推断数据属性"是 docs/03 §6.4 坑2 踩过的：
     #    文件名前缀只说明"怎么存的"，不说明"它是什么品类"。
     meta: dict[str, tuple[str, str]] = {}
+    doc_meta: dict[str, dict] = {}
     for line in (PARSED / "manuals.jsonl").open(encoding="utf-8"):
         d = json.loads(line)
         name = Path(d.get("source_path") or "").name
         if name:
             meta[name] = (d["meta"].get("model", ""), d.get("category_id") or "")
+            doc_meta[name] = d
 
     files = sorted(MANUALS.glob("*.pdf"))
     if args.max_docs:
@@ -87,6 +95,8 @@ def main() -> int:
     n_doc = n_prod = n_param = 0
     skipped = Counter()
     per_cat = Counter()
+    unique_models: set[tuple[str, str]] = set()
+    report = []
 
     for f in files:
         # 品类识别：语料记录的 category_id 优先，文件名前缀兜底
@@ -101,9 +111,11 @@ def main() -> int:
         if not cat:
             skipped["品类未识别"] += 1
             continue
+        if args.category and cat != args.category:
+            continue
         catdef = reg.get(cat)
         dm = resolve(model, source_section=None)
-        if not dm:
+        if not dm and cat != "air_conditioner":
             skipped["文档级型号解析失败"] += 1
             continue
 
@@ -116,6 +128,13 @@ def main() -> int:
             skipped[f"PDF 打不开({type(e).__name__})"] += 1
             continue
         for i in range(min(len(doc), SCAN_PAGES)):
+            if cat == "air_conditioner":
+                # 专用语义标签解析先于文本关键词过滤：路径文字页没有文本层。
+                recs += extract_energy_params(
+                    doc, i, reg=reg, doc_model=model,
+                    cache_dir=PROJECT_ROOT / "data" / "extracted" / "energy_ocr")
+            if not dm:
+                continue
             if not any(k in doc[i].get_text() for k in KW[cat]):
                 continue
             for t in extract_tables(doc[i], i + 1):
@@ -138,7 +157,12 @@ def main() -> int:
         for r in recs:
             if not r.param_key or not r.value_raw:
                 continue
-            uniq.setdefault((r.model_normalized, r.param_key), r)
+            key = (r.model_normalized, r.param_key)
+            if key not in uniq or (r.table_source == "energy_label"
+                                   and uniq[key].table_source != "energy_label"):
+                uniq[key] = r
+        unique_models.update((cat, k[0]) for k in uniq)
+        report.extend({"document": f.name, **r.to_dict()} for r in uniq.values())
 
         if args.dry_run:
             n_prod += len({k[0] for k in uniq})
@@ -148,6 +172,21 @@ def main() -> int:
 
         # ---- 真写库 ----
         with pg.connect() as conn, conn.cursor() as cur:
+            source = doc_meta.get(f.name, {})
+            checksum = hashlib.sha256(f.read_bytes()).hexdigest()
+            cur.execute("""
+                INSERT INTO documents (category_id, doc_type, title, source_path,
+                                       source_url, checksum, status)
+                VALUES (%s,'manual',%s,%s,%s,%s,'extracted')
+                ON CONFLICT (checksum) WHERE checksum IS NOT NULL DO UPDATE SET
+                    title=EXCLUDED.title, source_path=EXCLUDED.source_path,
+                    source_url=COALESCE(EXCLUDED.source_url,documents.source_url),
+                    status='extracted', updated_at=now()
+                RETURNING id
+            """, (cat, source.get("title") or f.stem,
+                  str(f.relative_to(PROJECT_ROOT)), source.get("source_url") or None,
+                  checksum))
+            source_doc_id = cur.fetchone()[0]
             for model_norm, group in _group_by_model(uniq).items():
                 m = group[0]
                 cur.execute("""
@@ -169,18 +208,24 @@ def main() -> int:
                         INSERT INTO product_parameters
                             (product_id, category_id, parameter_key,
                              value_raw, value_num, value_text,
-                             source_page, value_source, confidence)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                             source_page, value_source, confidence,
+                             source_doc_id,source_bbox,source_excerpt)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                         ON CONFLICT (product_id, parameter_key) DO UPDATE SET
                             value_raw = EXCLUDED.value_raw,
                             value_num = EXCLUDED.value_num,
                             value_text = EXCLUDED.value_text,
                             source_page = EXCLUDED.source_page,
                             value_source = EXCLUDED.value_source,
-                            confidence = EXCLUDED.confidence
+                            confidence = EXCLUDED.confidence,
+                            source_doc_id = EXCLUDED.source_doc_id,
+                            source_bbox = EXCLUDED.source_bbox,
+                            source_excerpt = EXCLUDED.source_excerpt
                     """, (pid, cat, r.param_key, r.value_raw,
                           r.value_num, r.value_text, r.page,
-                          "table", r.confidence))
+                          r.table_source or "table", r.confidence, source_doc_id,
+                          json.dumps(r.source_bbox) if r.source_bbox else None,
+                          r.source_excerpt or f"{r.model_raw} · {r.param_raw}：{r.value_raw}"))
                     n_param += 1
                     per_cat[cat] += 1
 
@@ -188,7 +233,8 @@ def main() -> int:
     if args.dry_run:
         print("（dry-run，未写库）")
     print(f"  有参数产出的文档 : {n_doc} 份")
-    print(f"  产品记录         : {n_prod} 条")
+    print(f"  产品记录（按文档）: {n_prod} 条")
+    print(f"  不重复型号       : {len(unique_models)} 个")
     print(f"  参数记录         : {n_param} 条")
     print(f"\n  按品类：")
     for c, n in per_cat.most_common():
@@ -198,6 +244,10 @@ def main() -> int:
         for k, v in skipped.most_common():
             print(f"    {k:<20}{v}")
     print(f"{'=' * 74}")
+    if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2),
+                               encoding="utf-8")
 
     if not args.dry_run:
         # 刷新物化视图：EAV 写入 + 宽表查询的架构下，

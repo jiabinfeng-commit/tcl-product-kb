@@ -41,9 +41,9 @@ model_patterns:
     description: 国标型号 KFR/KRF + 匹数 + 机型(GW/LW/QW/TW) + 可选后缀段（KFR-35GW/NhAa1B、KRF-35GW-YC7CA-B1、KFR-120QW-AF1ZA-D1S）
     # ⚠️ 分隔符必须含 `+`：真实型号 KFR-72LW/YP7Ca+B1 里的 `+` 也是分隔符，
     #    漏了它会把 B1 丢掉（实测归一化成 KFR72LWYP7CA，丢后缀）
-    regex: '(?<![0-9A-Za-z])(KFRd?|KRF)-?(\d{2,3})(GW|LW|QW|TW)((?:[-/+][A-Za-z0-9]+){0,3})'
+    regex: '(?<![0-9A-Za-z])(KFRd?|KRF)-?(\d{2,3})(GW|LW|QW|TW)((?:[-/+][A-Za-z0-9]+){0,3}(?:\([A-Za-z0-9]{1,8}\))?)'
     normalize_order: [1, 2, 3, 4]
-    examples: ["KFR-35GW/NhAa1B", "KRF-35GW-YC7CA-B1", "KFR-120QW-AF1ZA-D1S", "KFR-72LW"]
+    examples: ["KFR-35GW/NhAa1B", "KRF-35GW-YC7CA-B1", "KFR-120QW-AF1ZA-D1S", "KFR-72LW", "KFRd-51LW/D-ME11Bp(B3)"]
   - name: tcl_ac_marketing
     description: 营销简称：匹数 + 机型 + -系列串（35GW-YP7CAB1、72LW-YP7CAB1）
     regex: '(?<![0-9A-Za-z])(\d{2,3})(GW|LW|QW)-([A-Z0-9]{4,})(?![0-9A-Za-z])'
@@ -90,14 +90,23 @@ parameters:
     name: APF 值
     value_type: number
     dimensionless: true          # 无量纲比值，必须显式声明
-    aliases: [APF, 全年能源消耗效率, 能效比]
+    aliases: [APF, 全年能源消耗效率]
+    comparable: true
+
+  # EER is rated cooling efficiency; it is not the annual APF metric.
+  - key: eer
+    name: 制冷能效比（EER）
+    value_type: number
+    dimensionless: true
+    aliases: [EER, 能效比, 制冷能效比]
     comparable: true
 
   - key: ac_type
     name: 类型
     value_type: enum
     allowed_values: ["挂机", "柜机", "中央空调", "移动空调"]
-    aliases: [类型, 形式, 机型]
+    # 实测「机型」列装的是 KFR-… 型号，不能映射为挂机/柜机类型。
+    aliases: [类型, 形式]
     comparable: true
 
   - key: inverter

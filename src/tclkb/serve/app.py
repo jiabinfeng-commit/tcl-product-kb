@@ -23,10 +23,11 @@ from __future__ import annotations
 
 import sys
 import time
+import tempfile
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Query, File, Form, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -42,7 +43,45 @@ class AskIn(BaseModel):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="TCL 产品知识平台", version="0.4.0")
+    app = FastAPI(title="TCL 产品知识平台", version="0.5.0")
+    from .uploads import get_manager, MAX_FILE_BYTES, EXTENSIONS, clean_filename
+    from .embedding import router as embedding_router, get_model_store
+    app.include_router(embedding_router)
+
+    class BodyTooLarge(Exception):
+        pass
+
+    class UploadBodyLimit:
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] != "http" or scope.get("path") != "/api/uploads" or scope.get("method") != "POST":
+                return await self.app(scope, receive, send)
+            limit = MAX_FILE_BYTES + 1024 * 1024
+            headers = dict(scope.get("headers", []))
+            try:
+                declared = int(headers.get(b"content-length", b"0"))
+            except ValueError:
+                return await JSONResponse({"detail": "上传请求长度无效"}, 400)(scope, receive, send)
+            if declared > limit:
+                return await JSONResponse({"detail": "单份文档限 25 MB，请拆分后上传"}, 413)(scope, receive, send)
+            received = 0
+
+            async def limited_receive():
+                nonlocal received
+                message = await receive()
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise BodyTooLarge()
+                return message
+
+            try:
+                return await self.app(scope, limited_receive, send)
+            except BodyTooLarge:
+                return await JSONResponse({"detail": "单份文档限 25 MB，请拆分后上传"}, 413)(scope, receive, send)
+
+    app.add_middleware(UploadBodyLimit)
 
     @app.on_event("startup")
     def _warm() -> None:
@@ -52,6 +91,12 @@ def create_app() -> FastAPI:
             get_pipeline()
         except Exception as e:  # noqa: BLE001
             print(f"[warn] 预热失败：{e}")
+        get_manager().start()
+
+    @app.on_event("shutdown")
+    def _stop_imports() -> None:
+        get_manager().stop()
+        get_model_store().stop()
 
     @app.get("/api/health")
     def health() -> dict:
@@ -59,6 +104,8 @@ def create_app() -> FastAPI:
         out: dict = {"ok": True, "index_loaded": False, "db_ok": False}
         try:
             p = get_pipeline()
+            if p.get("upload_index_error"):
+                out["upload_index_error"] = p["upload_index_error"]
             out["index_loaded"] = p["index"] is not None
             if p["index"]:
                 out["chunks"] = len(p["index"].chunks)
@@ -73,15 +120,86 @@ def create_app() -> FastAPI:
             out["product_parameters"] = h["row_counts"].get("product_parameters", 0)
         except Exception as e:  # noqa: BLE001
             out["db_error"] = str(e)
+        out["ok"] = out["index_loaded"] and out["db_ok"] and not out.get("upload_index_error")
         return out
 
     @app.get("/api/stats")
     def stats() -> dict:
+        from . import catalog
         from .pipeline import get_pipeline
         p = get_pipeline()
-        if p["index"] is None:
-            raise HTTPException(503, "索引未加载")
-        return p["index"].stats()
+        return {**(p["index"].stats() if p["index"] else {}), **catalog.stats(p["index"])}
+
+    @app.get("/api/catalog")
+    def catalog_api(category: str = Query("", max_length=60),
+                    q: str = Query("", max_length=200),
+                    limit: int = Query(12, ge=1, le=100),
+                    offset: int = Query(0, ge=0, le=1000000)) -> dict:
+        from . import catalog
+        from .pipeline import get_pipeline
+        return catalog.catalog(get_pipeline()["index"], category, q, limit, offset)
+
+    @app.get("/api/products/{product_id}")
+    def product_api(product_id: int) -> dict:
+        from . import catalog
+        from .pipeline import get_pipeline
+        found = catalog.product(get_pipeline()["index"], product_id)
+        if found is None:
+            raise HTTPException(404, "未找到这个型号")
+        return found
+
+    @app.get("/api/documents")
+    def documents_api(category: str = Query("", max_length=60),
+                      q: str = Query("", max_length=200),
+                      limit: int = Query(12, ge=1, le=100),
+                      offset: int = Query(0, ge=0, le=1000000)) -> dict:
+        from . import catalog
+        from .pipeline import get_pipeline
+        return catalog.documents(get_pipeline()["index"], category, q, limit, offset)
+
+    @app.post("/api/uploads", status_code=202)
+    async def upload_document(file: UploadFile = File(...), category: str = Form("")) -> dict:
+        filename = clean_filename(file.filename or "")
+        if Path(filename).suffix.lower() not in EXTENSIONS:
+            await file.close()
+            raise HTTPException(400, "请选择 PDF、DOCX、TXT、MD、HTML 或 CSV 文档")
+        manager = get_manager()
+        temp_path = None
+        try:
+            size = 0
+            with tempfile.NamedTemporaryFile(dir=manager.originals, suffix=".incoming", delete=False) as stream:
+                temp_path = Path(stream.name)
+                while block := await file.read(1024 * 1024):
+                    size += len(block)
+                    if size > MAX_FILE_BYTES:
+                        raise HTTPException(413, "单份文档限 25 MB，请拆分后上传")
+                    stream.write(block)
+            job, duplicate = manager.enqueue(temp_path, filename, category)
+            return {"job": job, "duplicate": duplicate}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        finally:
+            await file.close()
+            if temp_path:
+                temp_path.unlink(missing_ok=True)
+
+    @app.get("/api/uploads")
+    def upload_jobs() -> dict:
+        return {"jobs": get_manager().list()}
+
+    @app.get("/api/uploads/{job_id}")
+    def upload_job(job_id: str) -> dict:
+        job = get_manager().get(job_id)
+        if job is None:
+            raise HTTPException(404, "未找到这次导入记录")
+        return {"job": job}
+
+    @app.post("/api/uploads/{job_id}/retry")
+    def retry_upload(job_id: str) -> dict:
+        try:
+            return {"job": get_manager().retry(job_id)}
+        except KeyError as exc:
+            raise HTTPException(404, "未找到这次导入记录") from exc
 
     @app.post("/api/ask")
     def ask_api(body: AskIn) -> dict:
@@ -92,8 +210,29 @@ def create_app() -> FastAPI:
         except Exception as e:  # noqa: BLE001
             raise HTTPException(500, f"处理失败：{type(e).__name__}: {e}") from e
         d = a.to_dict()
+        from .catalog import source_links, safe_web_url
+        from .pipeline import get_pipeline
+        try:
+            source_links(get_pipeline()["index"], d["sources"])
+        except Exception:  # 出处预览故障不应丢掉已经完成的问答。
+            for source in d["sources"]:
+                source["open_url"] = safe_web_url(source.get("source_url"))
         d["elapsed_ms"] = int((time.time() - t0) * 1000)
         return d
+
+    @app.get("/api/documents/{document_id}/file")
+    def document_file(document_id: str) -> FileResponse:
+        """按登记的数据库/索引 ID 打开 PDF，拒绝任意路径。"""
+        from .catalog import document_file_info
+        from .pipeline import get_pipeline
+        info = document_file_info(get_pipeline()["index"], document_id)
+        if info is None:
+            raise HTTPException(404, "未找到这份原文")
+        path, filename = info
+        media = "application/pdf" if path.suffix.lower() == ".pdf" else "application/octet-stream"
+        return FileResponse(path, media_type=media,
+                            content_disposition_type="inline" if media == "application/pdf" else "attachment",
+                            filename=filename)
 
     # ---- 前端页面 ----
     if STATIC.exists():

@@ -1,148 +1,165 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TCL 产品知识平台</title>
-<style>
-  :root{
-    --bg:#f7f7f5; --card:#fff; --border:#e3e1da; --text:#2c2c2a;
-    --muted:#6f6e69; --accent:#185fa5; --accent-bg:#e6f1fb;
-    --warn:#854f0b; --warn-bg:#faeeda; --ok:#3b6d11; --ok-bg:#eaf3de;
-  }
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);
-       font:15px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
-  .wrap{max-width:860px;margin:0 auto;padding:28px 18px 60px}
-  h1{font-size:20px;font-weight:600;margin:0 0 4px}
-  .sub{color:var(--muted);font-size:13px;margin-bottom:22px}
-  .card{background:var(--card);border:1px solid var(--border);
-        border-radius:12px;padding:16px;margin-bottom:14px}
-  .row{display:flex;gap:8px}
-  input{flex:1;padding:11px 13px;border:1px solid var(--border);
-        border-radius:8px;font-size:15px;background:#fff;color:var(--text)}
-  input:focus{outline:2px solid var(--accent-bg);border-color:var(--accent)}
-  button{padding:11px 20px;border:0;border-radius:8px;background:var(--accent);
-         color:#fff;font-size:15px;cursor:pointer}
-  button:disabled{opacity:.5;cursor:not-allowed}
-  .chips{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px}
-  .chip{padding:5px 11px;background:#f1efe8;border:1px solid var(--border);
-        border-radius:20px;font-size:13px;cursor:pointer;color:var(--muted)}
-  .chip:hover{background:var(--accent-bg);color:var(--accent)}
-  .meta{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted);
-        margin-bottom:8px}
-  .tag{padding:2px 8px;border-radius:5px;font-weight:500}
-  .t-param{background:var(--warn-bg);color:var(--warn)}
-  .t-doc{background:var(--accent-bg);color:var(--accent)}
-  .t-refused{background:#fcebeb;color:#a32d2d}
-  .t-ok{background:var(--ok-bg);color:var(--ok)}
-  .answer{white-space:pre-wrap;word-break:break-word}
-  .src{margin-top:12px;border-top:1px dashed var(--border);padding-top:10px}
-  .src h4{margin:0 0 6px;font-size:12px;color:var(--muted);font-weight:500}
-  .src-item{font-size:12.5px;color:var(--muted);padding:3px 0}
-  .src-item b{color:var(--text);font-weight:500}
-  .err{background:#fcebeb;color:#a32d2d;padding:10px 12px;border-radius:8px;font-size:13px}
-  .spin{color:var(--muted);font-size:13px}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fafbfc">
+  <meta name="description" content="查询 TTT 产品参数、比较型号、查阅说明书。让每个产品问题，都有据可查。">
+  <title>TTT 产品知识库 · 每个问题，都有据可查</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
 </head>
 <body>
-<div class="wrap">
-  <h1>TCL 产品知识平台</h1>
-  <div class="sub">参数查询走数据库 · 文档问答走检索 + 大模型 · 答案必须带出处</div>
-
-  <div class="card">
-    <div class="row">
-      <input id="q" placeholder="问点什么，例如：BCD-205TF1 的总容积是多少 / 洗衣机不脱水怎么办"
-             autocomplete="off">
-      <button id="go">提问</button>
+  <a class="skip-link" href="#question">跳到提问</a>
+  <header class="site-header">
+    <div class="nav-shell">
+      <a class="brand" href="#home" aria-label="TTT 产品知识库首页"><span class="brand-mark">TTT</span><span class="brand-divider"></span><span class="brand-name">产品知识库</span></a>
+      <nav id="main-nav" class="main-nav" aria-label="主导航">
+        <a href="#home" class="nav-link is-active">首页</a>
+        <a href="#explore" class="nav-link">探索产品</a>
+        <a href="#library" class="nav-link">资料中心</a>
+        <button class="nav-import-button" type="button" data-open-upload aria-haspopup="dialog">导入资料 <span aria-hidden="true">＋</span><span id="upload-nav-count" class="upload-nav-count" hidden></span></button>
+      </nav>
+      <div class="nav-actions">
+        <button class="history-button embedding-button" id="embedding-button" type="button" aria-label="检索设置" aria-haspopup="dialog" title="检索设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5" fill="white"/><circle cx="15" cy="17" r="2.5" fill="white"/></svg><span>检索设置</span></button>
+        <button class="history-button" id="history-button" type="button" aria-label="最近提问"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.7 7M3 5v6h6M12 7v5l3 2"/></svg><span>最近提问</span></button>
+        <button class="menu-button icon-button" id="menu-button" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="打开导航"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      </div>
     </div>
-    <div class="chips" id="chips"></div>
-  </div>
+  </header>
 
-  <div id="out"></div>
-</div>
+  <main>
+    <section class="hero section-shell" id="home" aria-labelledby="hero-heading">
+      <div class="hero-copy">
+        <div class="eyebrow"><span></span> TTT PRODUCT KNOWLEDGE</div>
+        <h1 id="hero-heading">每个产品问题，<br><em>都有据可查。</em></h1>
+        <p class="hero-description">从一项参数，到一个使用难题。<br class="desktop-break">连接产品与知识，让答案清晰一点。</p>
+        <a class="text-link hero-link" href="#explore">探索你的产品 <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <svg class="product-scene" viewBox="0 0 650 430" fill="none">
+          <defs>
+            <linearGradient id="scene-bg" x1="80" y1="30" x2="570" y2="390" gradientUnits="userSpaceOnUse"><stop stop-color="#edf5ff"/><stop offset="1" stop-color="#f6f9fc"/></linearGradient>
+            <linearGradient id="screen" x1="122" y1="163" x2="430" y2="355" gradientUnits="userSpaceOnUse"><stop stop-color="#14263c"/><stop offset=".48" stop-color="#659aaa"/><stop offset="1" stop-color="#dbe9d9"/></linearGradient>
+            <linearGradient id="mountain-a" x1="194" y1="220" x2="291" y2="327" gradientUnits="userSpaceOnUse"><stop stop-color="#bad4cd"/><stop offset="1" stop-color="#3e727f"/></linearGradient>
+            <linearGradient id="fridge" x1="448" y1="121" x2="555" y2="355" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset=".6" stop-color="#eef1f4"/><stop offset="1" stop-color="#dae1e7"/></linearGradient>
+            <linearGradient id="ac" x1="304" y1="54" x2="570" y2="118" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset="1" stop-color="#e4eaf0"/></linearGradient>
+            <linearGradient id="glass" x1="109" y1="150" x2="406" y2="335" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity=".12"/><stop offset=".46" stop-color="#fff" stop-opacity="0"/></linearGradient>
+            <radialGradient id="floor"><stop stop-color="#a2b8cd" stop-opacity=".25"/><stop offset="1" stop-color="#c7d6e5" stop-opacity="0"/></radialGradient>
+            <filter id="scene-shadow" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="0" dy="13" stdDeviation="12" flood-color="#4b6881" flood-opacity=".14"/></filter>
+          </defs>
+          <path d="M136 52C217 2 395 5 531 64C647 115 654 262 548 337C444 410 216 410 102 328C-6 249 25 120 136 52Z" fill="url(#scene-bg)"/>
+          <ellipse cx="331" cy="369" rx="289" ry="49" fill="url(#floor)"/>
+          <g filter="url(#scene-shadow)">
+            <path d="M442 117L547 109L572 121V351L466 363L442 351V117Z" fill="#cdd6df"/>
+            <path d="M442 117L547 123V354L442 348V117Z" fill="url(#fridge)"/>
+            <path d="M547 123L572 121V351L547 354V123Z" fill="#d3dce4"/>
+            <path d="M444 245L545 250" stroke="#bdc8d1" stroke-width="1.4"/>
+            <path d="M534 144V224M534 269V327" stroke="#aab8c4" stroke-width="3" stroke-linecap="round"/>
+            <path d="M449 121L543 127" stroke="white" stroke-width="2"/>
+            <path d="M451 350V358M539 355V363" stroke="#687b8e" stroke-width="3"/>
+            <text x="451" y="139" fill="#b5bdc6" font-size="5" font-family="Arial" font-weight="700">TTT</text>
+          </g>
+          <g filter="url(#scene-shadow)">
+            <path d="M294 58L541 53Q558 53 560 69L559 100Q558 114 543 115L300 117Q286 117 284 103L282 75Q281 61 294 58Z" fill="url(#ac)"/>
+            <path d="M292 98L552 95L549 107L299 111Z" fill="#c6d2dc"/>
+            <path d="M297 102L546 100M299 106L546 104" stroke="#a6b5c2" stroke-width="1"/>
+            <path d="M298 64L541 60" stroke="white" stroke-width="2" stroke-linecap="round"/>
+            <text x="303" y="81" fill="#aeb9c3" font-size="6" font-family="Arial" font-weight="700">TTT</text>
+            <circle cx="531" cy="82" r="1.6" fill="#88afc8"/>
+          </g>
+          <g filter="url(#scene-shadow)">
+            <path d="M92 147Q92 141 98 141H414Q420 141 420 147V331Q420 337 414 337H98Q92 337 92 331V147Z" fill="#202a32"/>
+            <path d="M99 148H413V327H99V148Z" fill="url(#screen)"/>
+            <path d="M99 289L169 237L223 266L296 192L413 292V327H99V289Z" fill="url(#mountain-a)"/>
+            <path d="M139 327L245 265L297 279L359 233L413 275V327H139Z" fill="#b6d5d2" fill-opacity=".7"/>
+            <path d="M99 305C199 278 236 321 313 298C352 287 385 294 413 305V327H99V305Z" fill="#d7e7de"/>
+            <path d="M99 148H413V327H99V148Z" fill="url(#glass)"/>
+            <path d="M155 337L139 357H155L173 337M346 337L365 357H380L362 337" fill="#394855"/>
+            <text x="250" y="334" fill="#a8b1b7" font-size="4" font-family="Arial" font-weight="700">TTT</text>
+          </g>
+          <path d="M590 173V217M568 195H612" stroke="#d2e1ef" stroke-width="1.5"/>
+          <circle cx="83" cy="100" r="5" fill="#d9e9f7"/>
+          <circle cx="604" cy="285" r="3" fill="#bed5ea"/>
+        </svg>
+        <div class="scene-caption"><span></span> 好产品，值得被了解。</div>
+      </div>
+    </section>
 
-<script>
-const SAMPLES = [
-  "BCD-205TF1 的总容积是多少",
-  "BCD-206TF1 的冷冻室容积是多少",
-  "55T7E 的音频输出功率是多少",
-  "55C11 支持 VRR 吗",
-  "洗衣机不脱水怎么办",
-  "冰箱结霜怎么办",
-  "电视怎么连接网络",
-  "空调显示 E5 是什么意思"
-];
-const chips = document.getElementById('chips');
-SAMPLES.forEach(s => {
-  const b = document.createElement('span');
-  b.className = 'chip'; b.textContent = s;
-  b.onclick = () => { document.getElementById('q').value = s; doAsk(); };
-  chips.appendChild(b);
-});
+    <section class="ask-section section-shell" aria-labelledby="ask-title">
+      <div class="ask-card">
+        <div class="ask-topline"><h2 id="ask-title">想了解什么？</h2><span class="source-promise"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l6 2v5c0 4-6 8-6 8S4 13 4 9V4l6-2Z"/><path d="m7 9 2 2 4-4"/></svg>答案可追溯至原始资料</span></div>
+        <form id="ask-form" class="ask-form">
+          <label for="question" class="sr-only">输入产品型号或问题</label>
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg>
+          <input id="question" name="question" maxlength="500" autocomplete="off" placeholder="输入产品型号或问题，例如：空调的 APF 是多少？" required>
+          <button class="ask-submit" id="ask-submit" type="submit" aria-label="查找答案"><span>查找答案</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+        </form>
+        <div class="suggestions"><span class="suggestion-label">试着问</span><button type="button" data-question="KFR-72LW/YP7Ca+B1 的 APF 是多少">空调能效参数 <span>↗</span></button><button type="button" data-question="BCD-205TF1 的总容积是多少">冰箱总容积 <span>↗</span></button><button type="button" data-question="洗衣机不脱水怎么办">洗衣机不脱水 <span>↗</span></button></div>
+      </div>
+      <div id="service-notice" class="service-notice" role="status" hidden></div>
+      <section id="answer-region" class="answer-region" aria-live="polite" aria-atomic="false" hidden></section>
+      <div class="knowledge-stats" aria-label="知识库收录情况"><div><strong id="stat-products">—</strong><span>已收录型号</span></div><div><strong id="stat-parameters">—</strong><span>可查询参数</span></div><div><strong id="stat-documents">—</strong><span>参考资料</span></div><p>来自说明书、产品资料与使用指南<br><span>查阅原文，让每一次了解更踏实。</span></p></div>
+    </section>
 
-const q = document.getElementById('q'), out = document.getElementById('out'),
-      go = document.getElementById('go');
-q.addEventListener('keydown', e => { if (e.key === 'Enter') doAsk(); });
-go.onclick = doAsk;
+    <section class="explore-section" id="explore" aria-labelledby="explore-title">
+      <div class="section-shell">
+        <div class="section-heading"><div><div class="eyebrow neutral">EXPLORE PRODUCTS</div><h2 id="explore-title">找到你的那一款。</h2><p>按品类浏览，查看参数，也可以把不同型号放在一起比较。</p></div></div>
+        <div id="category-list" class="category-list" aria-label="选择产品品类"><div class="category-skeleton skeleton"></div><div class="category-skeleton skeleton"></div><div class="category-skeleton skeleton"></div><div class="category-skeleton skeleton"></div><div class="category-skeleton skeleton"></div><div class="category-skeleton skeleton"></div></div>
+        <div class="catalog-toolbar"><div class="catalog-title"><h3 id="catalog-title">全部产品</h3><span id="catalog-count"></span></div><form id="catalog-form" class="compact-search"><label class="sr-only" for="catalog-query">搜索产品型号</label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="catalog-query" type="search" placeholder="搜索产品型号" maxlength="120"><button type="submit" aria-label="搜索产品">→</button></form></div>
+        <div id="product-grid" class="product-grid" aria-live="polite"><div class="product-skeleton skeleton"></div><div class="product-skeleton skeleton"></div><div class="product-skeleton skeleton"></div></div>
+        <div class="load-more-wrap"><button id="load-more" class="secondary-button" type="button" hidden>查看更多产品 <span aria-hidden="true">↓</span></button></div>
+      </div>
+    </section>
 
-function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML;}
+    <section class="library-section section-shell" id="library" aria-labelledby="library-title">
+      <div class="section-heading library-heading"><div><div class="eyebrow neutral">KNOWLEDGE LIBRARY</div><h2 id="library-title">答案的背后，是原文。</h2><p>从使用方法到技术参数，直接查阅你需要的资料。</p></div><div class="library-tools"><label class="sr-only" for="document-category">筛选资料品类</label><select id="document-category"><option value="">全部品类</option></select><form id="document-form" class="compact-search"><label class="sr-only" for="document-query">搜索资料</label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="document-query" type="search" placeholder="搜索资料或型号" maxlength="120"><button type="submit" aria-label="搜索资料">→</button></form></div></div>
+      <div class="library-upload-card"><div class="upload-card-icon" aria-hidden="true"><svg viewBox="0 0 28 28"><path d="M8 21H6a4 4 0 0 1-1-8 7 7 0 0 1 13-5 6 6 0 0 1 3 13h-2M14 23V12m-4 4 4-4 4 4"/></svg></div><div><h3>让你的资料，也成为答案。</h3><p>上传说明书或产品文档，自动整理为可查阅、可问答的知识。</p><span id="upload-library-status">PDF、Word、文本、网页与表格 · 单个文件不超过 25 MB</span></div><button type="button" class="secondary-button" data-open-upload aria-haspopup="dialog">导入资料 <span aria-hidden="true">＋</span></button></div>
+      <div class="library-caption"><span id="document-count">正在整理资料…</span><span>原始内容 · 随时查阅</span></div>
+      <div id="document-grid" class="document-grid" aria-live="polite"><div class="document-skeleton skeleton"></div><div class="document-skeleton skeleton"></div><div class="document-skeleton skeleton"></div></div>
+      <div class="load-more-wrap"><button id="more-documents" class="secondary-button" type="button" hidden>查看更多资料 <span aria-hidden="true">↓</span></button></div>
+    </section>
 
-async function doAsk(){
-  const question = q.value.trim();
-  if (!question) return;
-  go.disabled = true;
-  out.innerHTML = '<div class="card spin">正在检索与生成…</div>';
-  try{
-    const r = await fetch('/api/ask', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({question, top_k:5})
-    });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.detail || r.statusText);
-    render(d);
-  }catch(e){
-    out.innerHTML = '<div class="card err">请求失败：'+esc(e.message)+'</div>';
-  }finally{ go.disabled = false; }
-}
+    <section class="trust-band section-shell"><div class="trust-symbol" aria-hidden="true"><svg viewBox="0 0 36 36"><path d="M18 4 29 8v9c0 8-11 15-11 15S7 25 7 17V8L18 4Z"/><path d="m12 17 4 4 8-8"/></svg></div><div><h2>知道的有出处，未知的有边界。</h2><p>资料尚未收录的内容，会清楚标明。重要信息，建议结合原始说明书确认。</p></div><a href="#question" class="text-link">开始探索 <span aria-hidden="true">↗</span></a></section>
+  </main>
 
-function render(d){
-  const it = d.intent === 'param_query' ? '参数查询' : '文档问答';
-  const cls = d.intent === 'param_query' ? 't-param' : 't-doc';
-  let h = '<div class="card">';
-  h += '<div class="meta">'
-     + '<span class="tag '+cls+'">'+it+'</span>'
-     + '<span class="tag '+(d.refused?'t-refused':'t-ok')+'">'
-     + (d.refused?'已拒答':'已回答')+'</span>'
-     + '<span>置信度 '+(d.confidence*100).toFixed(0)+'%</span>'
-     + '<span>'+d.elapsed_ms+' ms</span>'
-     + '</div>';
-  h += '<div class="answer">'+esc(d.text)+'</div>';
-
-  if (d.sources && d.sources.length){
-    h += '<div class="src"><h4>出处（'+d.sources.length+'）</h4>';
-    d.sources.forEach(s => {
-      const title = s.doc_title || s.model || '未知来源';
-      const loc = s.page ? '第 '+s.page+' 页' : '';
-      h += '<div class="src-item">· <b>'+esc(title)+'</b> '+loc
-         + (s.param_key ? ' · '+esc(s.param_key) : '')
-         + (s.score ? ' · 相关度 '+s.score : '') + '</div>';
-    });
-    h += '</div>';
-  }
-  if (d.warnings && d.warnings.length){
-    h += '<div class="src"><h4>提示</h4>';
-    d.warnings.forEach(w => h += '<div class="src-item">· '+esc(w)+'</div>');
-    h += '</div>';
-  }
-  h += '</div>';
-  out.innerHTML = h;
-}
-
-// 启动时探活
-fetch('/api/health').then(r=>r.json()).then(d=>{
-  if(!d.ok) out.innerHTML='<div class="card err">服务异常：'+esc(d.error||'')+'</div>';
-}).catch(()=>{});
-</script>
+  <footer class="site-footer section-shell"><a class="footer-brand" href="#home"><span class="brand-mark">TTT</span><span>产品知识库</span></a><p>让产品知识，更容易抵达。</p><a href="#home">回到顶部 ↑</a></footer>
+  <div id="compare-tray" class="compare-tray" hidden aria-label="待对比产品"><div class="compare-tray-label"><span class="compare-icon" aria-hidden="true">⇄</span><strong>产品对比</strong><span id="compare-count">0/3</span></div><div id="compare-items" class="compare-items"></div><button id="compare-clear" class="text-button" type="button">清空</button><button id="compare-open" class="primary-button" type="button" disabled>开始对比 <span aria-hidden="true">→</span></button></div>
+  <dialog id="detail-dialog" class="detail-dialog" aria-labelledby="dialog-title"><div class="dialog-shell"><div class="dialog-heading"><h2 id="dialog-title"></h2><button id="dialog-close" class="icon-button" type="button" aria-label="关闭窗口"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="dialog-content" class="dialog-content"></div></div></dialog>
+  <dialog id="upload-dialog" class="detail-dialog upload-dialog" aria-labelledby="upload-dialog-title"><div class="dialog-shell"><div class="dialog-heading"><div><h2 id="upload-dialog-title">导入你的产品资料</h2><p class="upload-heading-note">从一份文档，开始补全知识。</p></div><button id="upload-close" class="icon-button" type="button" aria-label="关闭导入窗口"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="dialog-content upload-dialog-content"><div class="upload-cloud-note"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 15H4a3 3 0 0 1-1-6 5 5 0 0 1 9-3 4 4 0 0 1 3 9h-1M10 16V9m-2 2 2-2 2 2"/></svg><p>文档内容将通过已配置的云端模型整理。</p></div><input id="upload-file-input" class="sr-only" type="file" multiple accept=".pdf,.docx,.txt,.md,.html,.csv"><label id="upload-dropzone" class="upload-dropzone" for="upload-file-input" tabindex="0"><span class="upload-plus" aria-hidden="true">＋</span><strong>选择文件，或将文件拖到这里</strong><span>支持 PDF、DOCX、TXT、MD、HTML、CSV</span><small>每批最多 10 个文件，单个文件不超过 25 MB</small></label><div id="upload-selection" class="upload-selection" aria-live="polite" hidden></div><div class="upload-form-footer"><div class="upload-category-field"><label for="upload-category">产品品类</label><select id="upload-category"><option value="">自动识别</option></select></div><button id="upload-start" type="button" class="primary-button" disabled>开始导入 <span aria-hidden="true">↑</span></button></div><p class="upload-background-note">开始后可关闭此窗口，导入任务会继续进行。</p><div id="upload-message" class="upload-message" role="status" hidden></div><section class="upload-jobs-section" aria-labelledby="upload-jobs-title"><div class="upload-jobs-heading"><h3 id="upload-jobs-title">导入记录</h3><span id="upload-jobs-count"></span></div><div id="upload-jobs" class="upload-jobs" aria-live="polite"><p class="upload-empty">正在读取导入记录…</p></div></section></div></div></dialog>
+  <dialog id="embedding-dialog" class="detail-dialog embedding-dialog" aria-labelledby="embedding-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-heading">
+        <div><h2 id="embedding-dialog-title">检索设置</h2><p class="upload-heading-note">选择语义检索模型，按预算准备资料。</p></div>
+        <div class="embedding-heading-actions"><button id="embedding-refresh" class="icon-button" type="button" aria-label="刷新检索状态" title="刷新状态"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.2 8a7.5 7.5 0 0 1 12.3-3L20 8M4 16l2.5 3A7.5 7.5 0 0 0 18.8 16"/></svg></button><button id="embedding-close" class="icon-button" type="button" aria-label="关闭检索设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+      </div>
+      <div class="dialog-content embedding-dialog-content">
+        <p id="embedding-loading" class="upload-empty" role="status">正在读取模型与用量状态…</p>
+        <div id="embedding-message" class="embedding-message" role="status" hidden></div>
+        <div id="embedding-body" hidden>
+          <div class="embedding-runtime"><div><span class="embedding-eyebrow">当前运行</span><h3 id="embedding-runtime-title">关键词检索与参数查询</h3><p id="embedding-runtime-note"></p></div><span id="embedding-status" class="embedding-status"></span></div>
+          <div class="embedding-model-row"><div class="embedding-field"><label for="embedding-profile">语义检索模型</label><select id="embedding-profile"><option value="">暂无已配置模型</option></select></div><button id="embedding-select" class="secondary-button" type="button" disabled>切换模型</button></div>
+          <div class="embedding-current-names"><span>已选择：<strong id="embedding-selected-name">—</strong></span><span>当前启用：<strong id="embedding-active-name">关键词检索</strong></span></div>
+          <section class="embedding-budget-section" aria-labelledby="embedding-budget-heading">
+            <div class="embedding-subheading"><h3 id="embedding-budget-heading">本应用用量保护</h3><span id="embedding-dimensions"></span></div>
+            <div class="embedding-usage-grid"><div><span>已记录用量</span><strong id="embedding-used">—</strong><small>tokens</small></div><div><span>调用中预留</span><strong id="embedding-reserved">—</strong><small>tokens</small></div><div><span>本应用剩余预算</span><strong id="embedding-remaining">—</strong><small>tokens</small></div></div>
+            <form id="embedding-budget-form" class="embedding-budget-form"><div class="embedding-field"><label for="embedding-budget">本模型在本应用内的 token 用量上限</label><input id="embedding-budget" type="number" min="0" step="1" value="1000000" inputmode="numeric" required></div><button id="embedding-budget-save" type="submit" class="secondary-button">更新上限</button></form>
+            <p class="embedding-disclaimer">以上为本应用估算与记录，非云控制台余额；调整上限不会清零历史用量。仅记录启用用量保护后的调用；历史用量及免费额度余量请在云端控制台核对。可据此设置更保守的上限。</p>
+          </section>
+          <section class="embedding-preparation" aria-labelledby="embedding-prepare-heading">
+            <div class="embedding-subheading"><h3 id="embedding-prepare-heading">准备语义检索</h3><span id="embedding-coverage">尚未读取准备进度</span></div>
+            <progress id="embedding-progress" max="100" value="0" aria-label="语义检索准备进度"></progress>
+            <div class="embedding-estimate"><span>待准备 <strong id="embedding-uncached">—</strong> 段</span><span>可复用 <strong id="embedding-cached">—</strong> 段缓存</span><span>预计 <strong id="embedding-estimated-tokens">—</strong> tokens</span></div>
+            <p id="embedding-estimate-note" class="embedding-disclaimer">准备前会估算本次用量；估算不等于云端官方计量。</p>
+            <div id="embedding-server-warning" class="embedding-message is-warning" role="status" hidden></div><div id="embedding-server-error" class="embedding-message is-error" role="status" hidden></div>
+            <div class="embedding-prepare-actions"><button id="embedding-prepare" class="primary-button" type="button" disabled>按预算准备</button><button id="embedding-pause" class="secondary-button" type="button" disabled>暂停</button><span id="embedding-prepare-hint"></span></div>
+          </section>
+          <details id="embedding-add-details" class="embedding-add"><summary>添加其他云端模型 <span aria-hidden="true">＋</span></summary><form id="embedding-add-form"><div class="embedding-field"><label for="embedding-new-name">云端模型名称</label><input id="embedding-new-name" type="text" maxlength="160" placeholder="例如：text-embedding-v3" autocomplete="off" required></div><div class="embedding-add-fields"><div class="embedding-field"><label for="embedding-new-dimensions">向量维度</label><input id="embedding-new-dimensions" type="number" min="1" max="8192" step="1" value="1024" inputmode="numeric" required></div><div class="embedding-field"><label for="embedding-new-budget">本模型在本应用内的 token 用量上限</label><input id="embedding-new-budget" type="number" min="0" step="1" value="1000000" inputmode="numeric" required></div></div><div class="embedding-add-footer"><p>沿用当前云端连接。添加已有模型会复用记录与缓存。</p><button id="embedding-add" class="secondary-button" type="submit">添加模型</button></div></form></details>
+          <div class="embedding-footnote"><p>更换模型需准备对应索引，期间关键词检索与参数查询可用；已成功准备的缓存可以复用，预算不足时可分批推进。</p><p>添加、切换模型与调整预算都不会自动启动云端准备。语义提问也计入用量；旧缓存可复用，但不代表历史调用用量为零。</p><p>实际免费额度和计费以云端控制台为准；如需避免超额计费，请在云端关闭超额付费。</p></div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

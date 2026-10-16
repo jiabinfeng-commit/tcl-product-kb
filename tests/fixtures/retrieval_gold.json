@@ -1,0 +1,317 @@
+{
+  "schema_version": 1,
+  "method": "人工阅读既有原文后固定问法、来源、页码和证据；无LLM标签；在语义模型评测前冻结test，开发集与测试集问法分开。",
+  "limitations": "该小集以人工选定证据锚点计分；同义等价但不同文档的相关结果可能未被穷尽，需同时人工复核，不能宣称全量精度。",
+  "cases": [
+    {
+      "id": "dev-01",
+      "split": "dev",
+      "group": "semantic",
+      "question": "新风空调净化空气的过滤芯一般多久需要换新",
+      "category_id": "air_conditioner",
+      "answerable": true,
+      "required_identifiers": [],
+      "gold": [
+        {
+          "doc_title": "KFR-72LW/YP7Cb+B1",
+          "page": 13,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/air_conditioner_KFR-72LW_YP7Cb_B1.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20260113/beae1aa631d92296a97a656c0e03f295.pdf",
+          "evidence": "HEPA滤网更换周期为3~6个月"
+        }
+      ]
+    },
+    {
+      "id": "dev-02",
+      "split": "dev",
+      "group": "semantic",
+      "question": "智慧教育大屏怎样叫出快捷操作面板",
+      "category_id": "monitor",
+      "answerable": true,
+      "required_identifiers": [],
+      "gold": [
+        {
+          "doc_title": "TCL智慧教育操指南X30系列",
+          "page": 4,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/monitor_TCL_______X30__.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20210302/FvJFssuUI0-wyjxokJg5yZEpwMks.pdf",
+          "evidence": "双指长按屏幕即可召唤系统精灵"
+        }
+      ]
+    },
+    {
+      "id": "dev-03",
+      "split": "dev",
+      "group": "semantic",
+      "question": "智能门锁电量耗尽被关在门外怎样临时供电开门",
+      "category_id": "smart_lock",
+      "answerable": true,
+      "required_identifiers": [],
+      "gold": [
+        {
+          "doc_title": "Q9G-S",
+          "page": 13,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/smart_lock_Q9G-S.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20231021/FnGoZO7OJUhRK-lwI-Za9rLqePRn.pdf",
+          "evidence": "充电宝给门锁"
+        }
+      ]
+    },
+    {
+      "id": "dev-04",
+      "split": "dev",
+      "group": "semantic",
+      "question": "冷藏室后壁积了一层厚冰怎样处理",
+      "category_id": "refrigerator",
+      "answerable": true,
+      "required_identifiers": [],
+      "gold": [
+        {
+          "doc_title": "BCD-182KZ50",
+          "page": 5,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/refrigerator_BCD-182KZ50.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20250325/8a7a1c4562370059241e51b254d30a97.pdf",
+          "evidence": "待霜化完后，再将温控旋钮调回原状态"
+        }
+      ]
+    },
+    {
+      "id": "dev-05",
+      "split": "dev",
+      "group": "semantic",
+      "question": "洗衣服的机器排水超过时间应该先检查哪些地方",
+      "category_id": "washer",
+      "answerable": true,
+      "required_identifiers": [],
+      "gold": [
+        {
+          "doc_title": "G100T9-D",
+          "page": 23,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/washer_G100T9-D.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20231008/lm5jQIBsePjyZXSGt5YgGdyXuFDh.pdf",
+          "evidence": "清洗排水泵过滤器排水超时检查排水管是否堵塞"
+        }
+      ]
+    },
+    {
+      "id": "dev-06",
+      "split": "dev",
+      "group": "semantic",
+      "question": "电视连接家里无线路由器要到哪个设置菜单",
+      "category_id": "tv",
+      "answerable": true,
+      "required_identifiers": [],
+      "gold": [
+        {
+          "doc_title": "85Q10K",
+          "page": 18,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/tv_85Q10K.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20240402/bfca5a689bdb2fc67e59c5a82b7d50c3.pdf",
+          "evidence": "全部设置->网络->无线网络->Wi-Fi 开关"
+        }
+      ]
+    },
+    {
+      "id": "dev-07",
+      "split": "dev",
+      "group": "unanswerable",
+      "question": "电视怎样煮咖啡",
+      "category_id": "tv",
+      "answerable": false,
+      "required_identifiers": [],
+      "gold": []
+    },
+    {
+      "id": "dev-08",
+      "split": "dev",
+      "group": "unanswerable",
+      "question": "洗衣机如何治疗感冒",
+      "category_id": "washer",
+      "answerable": false,
+      "required_identifiers": [],
+      "gold": []
+    },
+    {
+      "id": "dev-09",
+      "split": "dev",
+      "group": "unanswerable",
+      "question": "TCL汽车发动机维修步骤",
+      "category_id": null,
+      "answerable": false,
+      "required_identifiers": [],
+      "gold": []
+    },
+    {
+      "id": "dev-10",
+      "split": "dev",
+      "group": "unanswerable",
+      "question": "空调显示 Z9999 是什么故障",
+      "category_id": "air_conditioner",
+      "answerable": false,
+      "required_identifiers": [
+        "Z9999"
+      ],
+      "gold": []
+    },
+    {
+      "id": "test-01",
+      "split": "test",
+      "group": "semantic",
+      "question": "空调冬天突然停风一会儿又恢复",
+      "category_id": "air_conditioner",
+      "answerable": true,
+      "required_identifiers": [],
+      "gold": [
+        {
+          "doc_title": "KFR-72LW/YP7Ca+B1",
+          "page": 12,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/air_conditioner_KFR-72LW_YP7Ca_B1.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20260325/93eb2c24decd1291b60524ac2b31c63c.pdf",
+          "evidence": "除霜时室内、外机风扇停止运转，除霜结束后自动恢复到制热运转"
+        }
+      ]
+    },
+    {
+      "id": "test-02",
+      "split": "test",
+      "group": "semantic",
+      "question": "怎么防止小孩乱按遥控器",
+      "category_id": "air_conditioner",
+      "answerable": true,
+      "required_identifiers": [],
+      "gold": [
+        {
+          "doc_title": "KFR-72LW/YP7Ca+B1",
+          "page": 8,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/air_conditioner_KFR-72LW_YP7Ca_B1.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20260325/93eb2c24decd1291b60524ac2b31c63c.pdf",
+          "evidence": "同时按下“∧”键和“∨”键3秒以上，开启或关闭童锁功能"
+        }
+      ]
+    },
+    {
+      "id": "test-03",
+      "split": "test",
+      "group": "semantic",
+      "question": "洗衣机水流很慢怎么排查",
+      "category_id": "washer",
+      "answerable": true,
+      "required_identifiers": [],
+      "gold": [
+        {
+          "doc_title": "G100F12-HD",
+          "page": 23,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/washer_G100F12-HD.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20211007/FoS7f-nx9PGDgD_MNN4noA09_TGC.pdf",
+          "evidence": "水龙头是否打开？是否停水？进水阀是否堵塞？"
+        }
+      ]
+    },
+    {
+      "id": "test-04",
+      "split": "test",
+      "group": "identifier",
+      "question": "KFR-72LW/YP7Ca+B1 空调出现 E5 是什么故障",
+      "category_id": "air_conditioner",
+      "answerable": true,
+      "required_identifiers": [
+        "KFR72LWYP7CAB1",
+        "E5"
+      ],
+      "gold": [
+        {
+          "doc_title": "KFR-72LW/YP7Ca+B1",
+          "page": 17,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/air_conditioner_KFR-72LW_YP7Ca_B1.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20260325/93eb2c24decd1291b60524ac2b31c63c.pdf",
+          "evidence": "E5 机型配置错误"
+        }
+      ]
+    },
+    {
+      "id": "test-05",
+      "split": "test",
+      "group": "identifier",
+      "question": "KFR-72LW/YP7Ca+B1 空调出现 E6 是什么故障",
+      "category_id": "air_conditioner",
+      "answerable": true,
+      "required_identifiers": [
+        "KFR72LWYP7CAB1",
+        "E6"
+      ],
+      "gold": [
+        {
+          "doc_title": "KFR-72LW/YP7Ca+B1",
+          "page": 17,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/air_conditioner_KFR-72LW_YP7Ca_B1.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20260325/93eb2c24decd1291b60524ac2b31c63c.pdf",
+          "evidence": "E6 室内PG/直流风机故障"
+        }
+      ]
+    },
+    {
+      "id": "test-06",
+      "split": "test",
+      "group": "identifier",
+      "question": "55T7E 怎样把手机画面投到电视屏幕",
+      "category_id": "tv",
+      "answerable": true,
+      "required_identifiers": [
+        "55T7E"
+      ],
+      "gold": [
+        {
+          "doc_title": "55T7E",
+          "page": 15,
+          "source_path": "/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/raw/manuals/tv_55T7E.pdf",
+          "source_url": "https://kycloud4.koyoo.cn/uploads/20220712/lrKWfhqC9dW9JpTlsSPg6oV_ak9z.pdf",
+          "evidence": "首次连接：手机碰NFC标签"
+        }
+      ]
+    },
+    {
+      "id": "test-07",
+      "split": "test",
+      "group": "unanswerable",
+      "question": "量子计算机的工作原理是什么",
+      "category_id": null,
+      "answerable": false,
+      "required_identifiers": [],
+      "gold": []
+    },
+    {
+      "id": "test-08",
+      "split": "test",
+      "group": "unanswerable",
+      "question": "TCL 手机怎么刷机",
+      "category_id": null,
+      "answerable": false,
+      "required_identifiers": [],
+      "gold": []
+    },
+    {
+      "id": "test-09",
+      "split": "test",
+      "group": "unanswerable",
+      "question": "55C11 怎么更换汽车机油",
+      "category_id": "tv",
+      "answerable": false,
+      "required_identifiers": [
+        "55C11"
+      ],
+      "gold": []
+    },
+    {
+      "id": "test-10",
+      "split": "test",
+      "group": "unanswerable",
+      "question": "空调显示 E9999 是什么意思",
+      "category_id": "air_conditioner",
+      "answerable": false,
+      "required_identifiers": [
+        "E9999"
+      ],
+      "gold": []
+    }
+  ]
+}

@@ -147,6 +147,15 @@ parameters:
     aliases: [音响功率, 扬声器功率, 输出功率, 音响]
     comparable: true
 
+  - key: rated_power
+    name: 额定消耗功率
+    value_type: number
+    unit: W
+    normalized_unit: w
+    aliases: [额定消耗功率, 整机额定功率, 额定输入功率]
+    comparable: true
+    description: tv_L32A71C.pdf 第26页实测；整机耗电功率与音响功率分别存储
+
   - key: system
     name: 操作系统
     value_type: text

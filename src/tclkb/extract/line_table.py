@@ -56,17 +56,50 @@ def _page_lines(page) -> list[tuple[str, float, float]]:
     """
     out: list[tuple[str, float, float]] = []
     try:
-        d = page.get_text("dict")
+        d = page.get_text("rawdict")
     except Exception:  # noqa: BLE001
         return out
     for b in d.get("blocks", []):
         if b.get("type") != 0:          # 0 = 文本块；1 = 图片块
             continue
         for ln in b.get("lines", []):
-            txt = "".join(s.get("text", "") for s in ln.get("spans", [])).strip()
-            if txt:
-                x0, y0, _x1, y1 = ln["bbox"]
-                out.append((txt, x0, (y0 + y1) / 2))
+            # One PDF line/span may contain several physically separate table
+            # columns. Preserve the actual character positions and split only
+            # at explicit repeated spacing/tabs or a visible geometric gap.
+            # Ordinary one-space prose and labels remain a single segment.
+            chars = [ch for span in ln.get("spans", []) for ch in span.get("chars", [])]
+            segment, spaces = [], []
+
+            def emit():
+                if not segment:
+                    return
+                txt = "".join(ch["c"] for ch in segment).strip()
+                visible = [ch for ch in segment if not ch["c"].isspace()]
+                if txt and visible:
+                    x0 = min(ch["bbox"][0] for ch in visible)
+                    y0 = min(ch["bbox"][1] for ch in visible)
+                    y1 = max(ch["bbox"][3] for ch in visible)
+                    out.append((txt, x0, (y0 + y1) / 2))
+                segment.clear()
+
+            for ch in chars:
+                if ch["c"].isspace():
+                    spaces.append(ch)
+                    continue
+                gap = 0
+                if segment:
+                    previous = segment[-1]["bbox"]
+                    gap = ch["bbox"][0] - previous[2]
+                height = max(1, ch["bbox"][3] - ch["bbox"][1])
+                separated = (len(spaces) >= 2 or any("\t" in s["c"] for s in spaces)
+                             or gap > max(5.0, height * .8))
+                if separated:
+                    emit()
+                elif spaces and segment:
+                    segment.extend(spaces)
+                spaces.clear()
+                segment.append(ch)
+            emit()
     return out
 
 
