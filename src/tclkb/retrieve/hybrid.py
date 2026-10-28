@@ -56,16 +56,53 @@ def code_tokens(text: str) -> list[str]:
 
 
 def fault_codes(question: str) -> list[str]:
-    # Attach a trigger to its following token, rather than labelling every
-    # short product model in the sentence as a code (e.g. C11 显示 E5).
+    # Attach context locally to a COMPLETE token. Preserve the existing
+    # trigger+gap path (C11 显示 E5), and accept explicit code-first phrases
+    # (E0故障码 / E5是什么故障 / E5错误怎么办). Require a classification
+    # or handling question, not a bare following 故障/显示/代码 or possessive
+    # 的: C11的故障 / C11故障维修 / C11代码是什么 keep their product identity.
+    # Explicit product prefixes protect only the new handling/meaning forms;
+    # an unqualified short identifier remains linguistically ambiguous.
+    def product_prefix(prefix: str, raw: str) -> bool:
+        if re.search(r"(?:产品型号|型号|这款|这台)\s*[:：]?\s*$", prefix):
+            return True
+        from ..config.loader import get_registry
+        for cat in get_registry().all():
+            if (raw.upper() in {value.upper() for value in cat.model_excludes}
+                    or not any(re.fullmatch(pattern.regex, raw, re.I)
+                               for pattern in cat.model_patterns)):
+                continue
+            for name in (cat.name, cat.display_name, *cat.aliases, *cat.context_hints):
+                if not name:
+                    continue
+                boundary = r"(?<![A-Za-z0-9])" if name[0].isascii() and name[0].isalnum() else ""
+                if re.search(boundary + re.escape(name) + r"\s*(?:型号\s*)?[:：]?\s*$",
+                             prefix, re.I):
+                    return True
+        return False
+
     result = []
     for token in ASCII_TOKEN.finditer(question):
+        codes = code_tokens(token.group(0))
+        if not codes:
+            continue  # Do not split E5.1 or KFR-35GW/E5 into an E5 code.
         triggers = list(FAULT_CONTEXT.finditer(question[:token.start()]))
-        if not triggers:
-            continue
-        gap = question[triggers[-1].end():token.start()]
-        if re.fullmatch(r"[\s:：,，、]*(?:(?:故障|错误|代码|故障码|为|了|出|是)[\s:：,，、]*)*",gap):
-            result.extend(code_tokens(token.group(0)))
+        preceding = False
+        if triggers:
+            gap = question[triggers[-1].end():token.start()]
+            preceding = bool(re.fullmatch(
+                r"[\s:：,，、]*(?:(?:故障|错误|代码|故障码|为|了|出|是)[\s:：,，、]*)*",gap))
+        following = re.match(
+            r"[\s:：,，、]*(?:(?:故障|错误)(?:代码|码)|"
+            r"(?:是|为|表示|代表|意味着)\s*(?:什么|哪(?:一)?(?:种|类)|何种)\s*(?:故障|错误))",
+            question[token.end():])
+        handling = re.match(
+            r"[\s:：,，、]*(?:(?:故障|错误)\s*(?:怎么办|怎么(?:处理|解决|排查)|如何(?:处理|解决|排查))|"
+            r"代码\s*(?:是\s*什么\s*意思|(?:表示|代表|意味着)\s*什么))",
+            question[token.end():])
+        if preceding or following or (handling and not product_prefix(
+                question[:token.start()], token.group(0))):
+            result.extend(codes)
     return list(dict.fromkeys(result))
 
 

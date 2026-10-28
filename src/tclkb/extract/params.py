@@ -382,6 +382,18 @@ def extract_table_params(
 
     g = table.grid()
 
+    def match_label(raw: str) -> tuple[str, float]:
+        # 行投影会把纯标签行并入最近的值行。若原行只有图形值，
+        # 这种启发式可能把两个独立字段拼成一个标签。此时不能再
+        # 从拼接文本中挑某个词命中配置；完整标签必须能被配置证明。
+        # 真正的多行标签（如「洗涤/脱水 容量」）完整归一化后仍命中。
+        if table.source == "line_projection" and len(raw.split()) > 1:
+            complete = _norm_name(raw)
+            if not any(complete == _norm_name(alias) for parameter in cat.parameters
+                       for alias in (parameter.name, *parameter.aliases)):
+                return "", 0.0
+        return match_parameter(raw, cat)
+
     # ★ 规格表密度过滤（实测覆盖率的最大杀手）。
     #
     # 现象：332 张表里只有 15% 能关联出参数。看未匹配的参数名，
@@ -436,7 +448,7 @@ def extract_table_params(
                 param_raw = g[r][0]
                 if c == 0 or not param_raw.strip():
                     continue
-                key, pconf = match_parameter(param_raw, cat)
+                key, pconf = match_label(param_raw)
                 if pconf < min_param_conf:
                     continue
                 values, mode = split_values(g[r][c], len(models))
@@ -474,6 +486,8 @@ def extract_table_params(
                         break
                 if not param_raw:
                     continue
+                # 列头不经过第0列「纯标签并最近值行」步骤，可能合法地
+                # 包含多行上下文（如「视觉图像 对角线尺寸」）。
                 key, pconf = match_parameter(param_raw, cat)
                 if pconf < min_param_conf:
                     continue
@@ -517,7 +531,7 @@ def extract_table_params(
             nonempty = [c for c in g[r] if c.strip()]
             if len(nonempty) != 2 or not g[r][0].strip() or not g[r][1].strip():
                 continue
-            key, pconf = match_parameter(param_raw, cat)
+            key, pconf = match_label(param_raw)
             if pconf < min_param_conf:
                 continue
             val = g[r][1]

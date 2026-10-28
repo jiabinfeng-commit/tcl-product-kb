@@ -1,0 +1,679 @@
+{
+  "description": "仅迁移已按原 PDF 核验的 12 条历史记录。图形明确标记为人工核验，不冒充逐字原文；测试基准不同的量值保留完整文本，数值置空，防止 SQL 错比。",
+  "items": [
+    {
+      "model": "BCD185WF2",
+      "parameter_key": "annual_energy",
+      "before": {
+        "value_raw": "233.6kW•h/y",
+        "value_text": "233.6kW",
+        "value_num": 233.6,
+        "source_doc_id": 17,
+        "source_page": 7,
+        "source_excerpt": "BCD-185WF2 · 综合年耗电量：233.6kW•h/y"
+      },
+      "after": {
+        "value_raw": "233.6kW•h/y",
+        "value_text": "233.6kW•h/y",
+        "value_num": 233.6,
+        "source_bbox": [
+          75.4757,
+          343.9176,
+          118.5038,
+          358.347
+        ],
+        "source_excerpt": "BCD-185WF2 · 综合年耗电量：233.6kW•h/y"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-188WF2.pdf",
+        "sha256": "053cb47ccd1476f0af38eeec39a8adcf9c85747dd08ae3617dfc95c6e0ff129f",
+        "page": 7,
+        "model_header_text": "BCD-185WF2",
+        "model_header_bbox": [
+          75.4757,
+          211.934,
+          118.5038,
+          226.1177
+        ],
+        "label": "综合年耗电量",
+        "label_bbox": [
+          23.2889,
+          343.9176,
+          75.4757,
+          358.347
+        ],
+        "cell_bbox": [
+          75.4757,
+          343.9176,
+          118.5038,
+          358.347
+        ],
+        "native_text": "233.6kW•h/y",
+        "value_kind": "native_text"
+      },
+      "definition": {
+        "value_type": "number",
+        "unit": "kWh/年",
+        "normalized_unit": "kWh/年"
+      }
+    },
+    {
+      "model": "BCD185WF2",
+      "parameter_key": "climate_type",
+      "before": {
+        "value_raw": "SN",
+        "value_text": "SN",
+        "value_num": null,
+        "source_doc_id": 17,
+        "source_page": 7,
+        "source_excerpt": "BCD-185WF2 · 气候类型：SN"
+      },
+      "after": {
+        "value_raw": "SN,N,ST,T",
+        "value_text": "SN,N,ST,T",
+        "value_num": null,
+        "source_bbox": [
+          75.4757,
+          226.1177,
+          118.5038,
+          236.1339
+        ],
+        "source_excerpt": "BCD-185WF2 · 气候类型：SN,N,ST,T"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-188WF2.pdf",
+        "sha256": "053cb47ccd1476f0af38eeec39a8adcf9c85747dd08ae3617dfc95c6e0ff129f",
+        "page": 7,
+        "model_header_text": "BCD-185WF2",
+        "model_header_bbox": [
+          75.4757,
+          211.934,
+          118.5038,
+          226.1177
+        ],
+        "label": "气候类型",
+        "label_bbox": [
+          23.2889,
+          226.1177,
+          75.4757,
+          236.1339
+        ],
+        "cell_bbox": [
+          75.4757,
+          226.1177,
+          118.5038,
+          236.1339
+        ],
+        "native_text": "SN,N,ST,T",
+        "value_kind": "native_text"
+      },
+      "definition": {
+        "value_type": "text",
+        "unit": null,
+        "normalized_unit": null
+      }
+    },
+    {
+      "model": "BCD185WF2",
+      "parameter_key": "cooling_capacity",
+      "before": {
+        "value_raw": "5kg/12h",
+        "value_text": "5.0kg",
+        "value_num": 5.0,
+        "source_doc_id": 17,
+        "source_page": 7,
+        "source_excerpt": "BCD-185WF2 · 冷却能力：5kg/12h"
+      },
+      "after": {
+        "value_raw": "5kg/12h",
+        "value_text": "5kg/12h",
+        "value_num": null,
+        "source_bbox": [
+          75.4757,
+          331.8762,
+          118.5038,
+          343.9176
+        ],
+        "source_excerpt": "BCD-185WF2 · 冷却能力：5kg/12h"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-188WF2.pdf",
+        "sha256": "053cb47ccd1476f0af38eeec39a8adcf9c85747dd08ae3617dfc95c6e0ff129f",
+        "page": 7,
+        "model_header_text": "BCD-185WF2",
+        "model_header_bbox": [
+          75.4757,
+          211.934,
+          118.5038,
+          226.1177
+        ],
+        "label": "冷却能力",
+        "label_bbox": [
+          23.2889,
+          331.8762,
+          75.4757,
+          343.9176
+        ],
+        "cell_bbox": [
+          75.4757,
+          331.8762,
+          118.5038,
+          343.9176
+        ],
+        "native_text": "5kg/12h",
+        "value_kind": "native_text"
+      },
+      "definition": {
+        "value_type": "number",
+        "unit": "kg/24h",
+        "normalized_unit": "kg/24h"
+      }
+    },
+    {
+      "model": "BCD185WF2",
+      "parameter_key": "freezing_capacity",
+      "before": {
+        "value_raw": "1.5kg/12h",
+        "value_text": "1.5kg",
+        "value_num": 1.5,
+        "source_doc_id": 17,
+        "source_page": 7,
+        "source_excerpt": "BCD-185WF2 · 冷冻能力：1.5kg/12h"
+      },
+      "after": {
+        "value_raw": "1.5kg/12h",
+        "value_text": "1.5kg/12h",
+        "value_num": null,
+        "source_bbox": [
+          75.4757,
+          319.918,
+          118.5038,
+          331.8762
+        ],
+        "source_excerpt": "BCD-185WF2 · 冷冻能力：1.5kg/12h"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-188WF2.pdf",
+        "sha256": "053cb47ccd1476f0af38eeec39a8adcf9c85747dd08ae3617dfc95c6e0ff129f",
+        "page": 7,
+        "model_header_text": "BCD-185WF2",
+        "model_header_bbox": [
+          75.4757,
+          211.934,
+          118.5038,
+          226.1177
+        ],
+        "label": "冷冻能力",
+        "label_bbox": [
+          23.2889,
+          319.918,
+          75.4757,
+          331.8762
+        ],
+        "cell_bbox": [
+          75.4757,
+          319.918,
+          118.5038,
+          331.8762
+        ],
+        "native_text": "1.5kg/12h",
+        "value_kind": "native_text"
+      },
+      "definition": {
+        "value_type": "number",
+        "unit": "kg/24h",
+        "normalized_unit": "kg/24h"
+      }
+    },
+    {
+      "model": "BCD185WF2",
+      "parameter_key": "noise_level",
+      "before": {
+        "value_raw": "38dB",
+        "value_text": "38.0db",
+        "value_num": 38.0,
+        "source_doc_id": 17,
+        "source_page": 7,
+        "source_excerpt": "BCD-185WF2 · 噪声：38dB"
+      },
+      "after": {
+        "value_raw": "38dB(A)",
+        "value_text": "38dB(A)",
+        "value_num": 38.0,
+        "source_bbox": [
+          75.4757,
+          433.0015,
+          118.5038,
+          446.0936
+        ],
+        "source_excerpt": "BCD-185WF2 · 噪音：38dB(A)"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-188WF2.pdf",
+        "sha256": "053cb47ccd1476f0af38eeec39a8adcf9c85747dd08ae3617dfc95c6e0ff129f",
+        "page": 7,
+        "model_header_text": "BCD-185WF2",
+        "model_header_bbox": [
+          75.4757,
+          211.934,
+          118.5038,
+          226.1177
+        ],
+        "label": "噪声",
+        "label_bbox": [
+          23.2889,
+          433.0015,
+          75.4757,
+          446.0936
+        ],
+        "cell_bbox": [
+          75.4757,
+          433.0015,
+          118.5038,
+          446.0936
+        ],
+        "native_text": "38dB ( A)",
+        "value_kind": "native_text"
+      },
+      "definition": {
+        "value_type": "number",
+        "unit": "dB",
+        "normalized_unit": "db"
+      }
+    },
+    {
+      "model": "BCD185WF2",
+      "parameter_key": "star_level",
+      "before": {
+        "value_raw": "I",
+        "value_text": "I",
+        "value_num": null,
+        "source_doc_id": 17,
+        "source_page": 7,
+        "source_excerpt": "BCD-185WF2 · 防触电保护类别 星级标志：I"
+      },
+      "after": {
+        "value_raw": null,
+        "value_text": "四星标志（图形）",
+        "value_num": null,
+        "value_source": "manual",
+        "source_bbox": [
+          75.4757,
+          247.5252,
+          118.5038,
+          260.6176
+        ],
+        "source_excerpt": "BCD-185WF2 · 星级标志：[四星图形，人工核验]"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-188WF2.pdf",
+        "sha256": "053cb47ccd1476f0af38eeec39a8adcf9c85747dd08ae3617dfc95c6e0ff129f",
+        "page": 7,
+        "model_header_text": "BCD-185WF2",
+        "model_header_bbox": [
+          75.4757,
+          211.934,
+          118.5038,
+          226.1177
+        ],
+        "label": "星级标志",
+        "label_bbox": [
+          23.2889,
+          253.2617,
+          75.4757,
+          260.6176
+        ],
+        "cell_bbox": [
+          75.4757,
+          247.5252,
+          118.5038,
+          260.6176
+        ],
+        "native_text": "",
+        "value_kind": "graphic"
+      },
+      "definition": {
+        "value_type": "text",
+        "unit": null,
+        "normalized_unit": null
+      }
+    },
+    {
+      "model": "BCD206TFA1",
+      "parameter_key": "annual_energy",
+      "before": {
+        "value_raw": "194kW•h/y",
+        "value_text": "194.0kW",
+        "value_num": 194.0,
+        "source_doc_id": 18,
+        "source_page": 7,
+        "source_excerpt": "BCD-206TFA1 · 综合年耗电量：194kW•h/y"
+      },
+      "after": {
+        "value_raw": "194kW•h/y",
+        "value_text": "194kW•h/y",
+        "value_num": 194.0,
+        "source_bbox": [
+          249.2819,
+          200.4306,
+          291.695,
+          212.6328
+        ],
+        "source_excerpt": "BCD-206TFA1 · 综合年耗电量：194kW•h/y"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-215TC.pdf",
+        "sha256": "9fd95473cb17a2d4d21088ef0e4c64b92445b0e59575c2df5fb544c6e7aad309",
+        "page": 7,
+        "model_header_text": "BCD-206TFA1",
+        "model_header_bbox": [
+          249.2819,
+          54.25,
+          291.695,
+          66.4098
+        ],
+        "label": "综合年耗电量",
+        "label_bbox": [
+          26.0569,
+          200.4306,
+          78.2294,
+          212.6328
+        ],
+        "cell_bbox": [
+          249.2819,
+          200.4306,
+          291.695,
+          212.6328
+        ],
+        "native_text": "194kW•h/y",
+        "value_kind": "native_text"
+      },
+      "definition": {
+        "value_type": "number",
+        "unit": "kWh/年",
+        "normalized_unit": "kWh/年"
+      }
+    },
+    {
+      "model": "BCD206TFA1",
+      "parameter_key": "climate_type",
+      "before": {
+        "value_raw": "SN",
+        "value_text": "SN",
+        "value_num": null,
+        "source_doc_id": 18,
+        "source_page": 7,
+        "source_excerpt": "BCD-206TFA1 · 气候类型：SN"
+      },
+      "after": {
+        "value_raw": "SN,N,ST",
+        "value_text": "SN,N,ST",
+        "value_num": null,
+        "source_bbox": [
+          249.2819,
+          66.4098,
+          291.695,
+          78.5695
+        ],
+        "source_excerpt": "BCD-206TFA1 · 气候类型：SN,N,ST"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-215TC.pdf",
+        "sha256": "9fd95473cb17a2d4d21088ef0e4c64b92445b0e59575c2df5fb544c6e7aad309",
+        "page": 7,
+        "model_header_text": "BCD-206TFA1",
+        "model_header_bbox": [
+          249.2819,
+          54.25,
+          291.695,
+          66.4098
+        ],
+        "label": "气候类型",
+        "label_bbox": [
+          26.0569,
+          66.4098,
+          78.2294,
+          78.5695
+        ],
+        "cell_bbox": [
+          249.2819,
+          66.4098,
+          291.695,
+          78.5695
+        ],
+        "native_text": "SN,N,ST",
+        "value_kind": "native_text"
+      },
+      "definition": {
+        "value_type": "text",
+        "unit": null,
+        "normalized_unit": null
+      }
+    },
+    {
+      "model": "BCD206TFA1",
+      "parameter_key": "cooling_capacity",
+      "before": {
+        "value_raw": "11kg/12h",
+        "value_text": "11.0kg",
+        "value_num": 11.0,
+        "source_doc_id": 18,
+        "source_page": 7,
+        "source_excerpt": "BCD-206TFA1 · 冷却能力：11kg/12h"
+      },
+      "after": {
+        "value_raw": "11kg/12h",
+        "value_text": "11kg/12h",
+        "value_num": null,
+        "source_bbox": [
+          249.2819,
+          188.2709,
+          291.695,
+          200.4306
+        ],
+        "source_excerpt": "BCD-206TFA1 · 冷却能力：11kg/12h"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-215TC.pdf",
+        "sha256": "9fd95473cb17a2d4d21088ef0e4c64b92445b0e59575c2df5fb544c6e7aad309",
+        "page": 7,
+        "model_header_text": "BCD-206TFA1",
+        "model_header_bbox": [
+          249.2819,
+          54.25,
+          291.695,
+          66.4098
+        ],
+        "label": "冷却能力",
+        "label_bbox": [
+          26.0569,
+          188.2709,
+          78.2294,
+          200.4306
+        ],
+        "cell_bbox": [
+          249.2819,
+          188.2709,
+          291.695,
+          200.4306
+        ],
+        "native_text": "11kg/12h",
+        "value_kind": "native_text"
+      },
+      "definition": {
+        "value_type": "number",
+        "unit": "kg/24h",
+        "normalized_unit": "kg/24h"
+      }
+    },
+    {
+      "model": "BCD206TFA1",
+      "parameter_key": "freezing_capacity",
+      "before": {
+        "value_raw": "1kg/12h",
+        "value_text": "1.0kg",
+        "value_num": 1.0,
+        "source_doc_id": 18,
+        "source_page": 7,
+        "source_excerpt": "BCD-206TFA1 · 冷冻能力：1kg/12h"
+      },
+      "after": {
+        "value_raw": "1kg/12h",
+        "value_text": "1kg/12h",
+        "value_num": null,
+        "source_bbox": [
+          249.2819,
+          176.1114,
+          291.695,
+          188.2709
+        ],
+        "source_excerpt": "BCD-206TFA1 · 冷冻能力：1kg/12h"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-215TC.pdf",
+        "sha256": "9fd95473cb17a2d4d21088ef0e4c64b92445b0e59575c2df5fb544c6e7aad309",
+        "page": 7,
+        "model_header_text": "BCD-206TFA1",
+        "model_header_bbox": [
+          249.2819,
+          54.25,
+          291.695,
+          66.4098
+        ],
+        "label": "冷冻能力",
+        "label_bbox": [
+          26.0569,
+          176.1114,
+          78.2294,
+          188.2709
+        ],
+        "cell_bbox": [
+          249.2819,
+          176.1114,
+          291.695,
+          188.2709
+        ],
+        "native_text": "1kg/12h",
+        "value_kind": "native_text"
+      },
+      "definition": {
+        "value_type": "number",
+        "unit": "kg/24h",
+        "normalized_unit": "kg/24h"
+      }
+    },
+    {
+      "model": "BCD206TFA1",
+      "parameter_key": "noise_level",
+      "before": {
+        "value_raw": "38dB(A)",
+        "value_text": "38.0db",
+        "value_num": 38.0,
+        "source_doc_id": 18,
+        "source_page": 7,
+        "source_excerpt": "BCD-206TFA1 · 噪声：38dB(A)"
+      },
+      "after": {
+        "value_raw": "38dB(A)",
+        "value_text": "38dB(A)",
+        "value_num": 38.0,
+        "source_bbox": [
+          249.2819,
+          285.6325,
+          291.695,
+          297.792
+        ],
+        "source_excerpt": "BCD-206TFA1 · 噪音：38dB(A)"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-215TC.pdf",
+        "sha256": "9fd95473cb17a2d4d21088ef0e4c64b92445b0e59575c2df5fb544c6e7aad309",
+        "page": 7,
+        "model_header_text": "BCD-206TFA1",
+        "model_header_bbox": [
+          249.2819,
+          54.25,
+          291.695,
+          66.4098
+        ],
+        "label": "噪声",
+        "label_bbox": [
+          26.0569,
+          285.6325,
+          78.2294,
+          297.792
+        ],
+        "cell_bbox": [
+          249.2819,
+          285.6325,
+          291.695,
+          297.792
+        ],
+        "native_text": "38dB(A)",
+        "value_kind": "native_text"
+      },
+      "definition": {
+        "value_type": "number",
+        "unit": "dB",
+        "normalized_unit": "db"
+      }
+    },
+    {
+      "model": "BCD206TFA1",
+      "parameter_key": "star_level",
+      "before": {
+        "value_raw": "206L",
+        "value_text": "206L",
+        "value_num": null,
+        "source_doc_id": 18,
+        "source_page": 7,
+        "source_excerpt": "BCD-206TFA1 · 总容积 星级标志：206L"
+      },
+      "after": {
+        "value_raw": null,
+        "value_text": "四星标志（图形）",
+        "value_num": null,
+        "value_source": "manual",
+        "source_bbox": [
+          249.2819,
+          90.7291,
+          291.695,
+          102.8886
+        ],
+        "source_excerpt": "BCD-206TFA1 · 星级标志：[四星图形，人工核验]"
+      },
+      "source": {
+        "path": "data/raw/manuals/refrigerator_BCD-215TC.pdf",
+        "sha256": "9fd95473cb17a2d4d21088ef0e4c64b92445b0e59575c2df5fb544c6e7aad309",
+        "page": 7,
+        "model_header_text": "BCD-206TFA1",
+        "model_header_bbox": [
+          249.2819,
+          54.25,
+          291.695,
+          66.4098
+        ],
+        "label": "星级标志",
+        "label_bbox": [
+          26.0569,
+          90.7291,
+          78.2294,
+          102.8886
+        ],
+        "cell_bbox": [
+          249.2819,
+          90.7291,
+          291.695,
+          102.8886
+        ],
+        "native_text": "",
+        "value_kind": "graphic"
+      },
+      "definition": {
+        "value_type": "text",
+        "unit": null,
+        "normalized_unit": null
+      }
+    }
+  ]
+}

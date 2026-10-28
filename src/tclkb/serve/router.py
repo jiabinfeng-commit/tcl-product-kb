@@ -43,10 +43,18 @@ QA_PATTERNS = [
     r"清洁", r"保养", r"故障", r"报错", r"显示", r"无法", r"不能",
 ]
 
+# 对比是独立的 SQL 能力。比较句式进入对比/澄清，多个不同完整型号也进入
+# compare；单型号的“怎么样”仍保留原来的文档问答路径。
+COMPARE_PATTERNS = [
+    r"对比", r"比较", r"区别", r"差异", r"哪个好", r"哪款",
+    r"哪一个", r"哪个更", r"差在哪", r"相比", r"(?<![A-Za-z0-9])vs\.?(?![A-Za-z0-9])",
+    r"(?<![A-Za-z0-9])versus(?![A-Za-z0-9])",
+]
+
 
 @dataclass(slots=True)
 class RouteResult:
-    intent: str                  # param_query | doc_qa | unclear
+    intent: str                  # param_query | compare | doc_qa | unclear
     confidence: float
     models: list = field(default_factory=list)      # list[ModelRef]
     category_id: str = ""
@@ -126,9 +134,20 @@ def route(question: str, registry=None,
     from ..retrieve.hybrid import fault_codes, is_fault_model
     codes = fault_codes(question)
     models = [m for m in models if m.normalized not in codes and not is_fault_model(m.raw,codes)]
-    models = [m for m in models if not any(
-        m.normalized != other.normalized and m.normalized in other.normalized
-        for other in models)]
+    # Only remove a nested match at the same textual occurrence. C11 that
+    # appears separately in “C11 和 55C11” is a requested entity, not noise.
+    def independently_mentioned(model):
+        spans = [m.span() for m in re.finditer(re.escape(model.raw), question, re.I)]
+        larger_spans = [match.span() for other in models
+                        if model.normalized != other.normalized
+                        and model.normalized in other.normalized
+                        for match in re.finditer(re.escape(other.raw), question, re.I)]
+        return any(not any(start <= a and b <= end for start, end in larger_spans)
+                   for a, b in spans)
+    models = [m for m in models if independently_mentioned(m)]
+    # resolve() orders by confidence; comparison columns follow the user's
+    # mention order instead, without changing the normalizer's identity rules.
+    models.sort(key=lambda m: (question.lower().find(m.raw.lower()), m.normalized))
     if codes:
         # E5/E6 are fault codes in this context, not short TV model names.
         # Explicit category words outrank the weak shape of a fault code.
@@ -161,11 +180,20 @@ def route(question: str, registry=None,
 
     has_model = bool(models)
     has_param = bool(keys)
-
     # 品类优先级：型号解析结果 > 参数匹配结果。
+    cat_id = cat_from_model or cat_from_param or ""
+
+    distinct_models = list(dict.fromkeys(m.normalized for m in models))
+    compare_phrase = any(re.search(p, question or "", re.I)
+                         for p in COMPARE_PATTERNS)
+    # “A 和 B 的刷新率”没有显式“对比”二字，也应该返回逐项对照表。
+    # 只有不同的完整型号才触发，避免同一型号被多条规则识别后误进比较。
+    if compare_phrase or len(distinct_models) >= 2:
+        return RouteResult("compare", 0.95, models, cat_id, keys, raws,
+                           "命中多个完整型号，进入数据库参数对比")
+
     # ⚠️ 不能用 `elif`：型号歧义时 category_id 是空串，
     #    此时要靠参数匹配的品类顶上（否则 SQL 的 category_id='' 查不到任何东西）。
-    cat_id = cat_from_model or cat_from_param or ""
     if has_model and not cat_id:
         # 型号歧义且参数也没匹配上品类 —— 保持空，让下游按"未定品类"处理
         pass

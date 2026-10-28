@@ -27,3 +27,23 @@
 .embedding-runtime p,.embedding-field label,.embedding-current-names,.embedding-disclaimer,.embedding-estimate,.embedding-footnote,.embedding-prepare-actions>span{color:#667085}
 .embedding-usage-grid span{color:#667085}.embedding-usage-grid strong{color:#365b86;white-space:nowrap;overflow-wrap:normal}.embedding-usage-grid small{color:#77869a}
 @media(max-width:480px){.embedding-usage-grid{grid-template-columns:1fr;padding:4px 14px}.embedding-usage-grid>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:11px 0;border-right:0;border-bottom:1px solid #e3eaf3;gap:0 9px}.embedding-usage-grid>div:last-child{border:0}.embedding-usage-grid span{margin:0;font-size:10px;grid-row:1/3}.embedding-usage-grid strong{font-size:20px;line-height:1.35;text-align:right}.embedding-usage-grid small{text-align:right;margin:0;font-size:8px}.embedding-disclaimer,.embedding-footnote{font-size:10px}.embedding-model-row{align-items:stretch;flex-wrap:wrap}.embedding-model-row>.embedding-field{flex-basis:100%}.embedding-model-row .secondary-button{margin-left:auto}.embedding-current-names{font-size:9px}.embedding-add-fields{grid-template-columns:1fr}.embedding-budget-form{align-items:stretch;flex-wrap:wrap}.embedding-budget-form .embedding-field{flex-basis:100%}.embedding-budget-form>.secondary-button{margin-left:auto}}
+
+/* A document appears once; each original parameter citation remains available. */
+.answer-sources .source-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.source-file-label { flex-shrink: 0; padding: 2px 7px; border-radius: 5px; background: #edf3fa; color: #7892b2; font-size: 9px; }
+.source-card .source-models { margin: 9px 0 0; color: #718298; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+.source-card > .source-page { margin-left: 0; }
+.source-card .source-citations { margin: 12px 0 0; border-top: 1px solid #edf0f5; padding-top: 11px; }
+.source-citations > summary { color: #59789e; line-height: 1.7; }
+.source-citations > summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 2px; }
+.source-reference-list { list-style: none; padding: 0; margin: 10px 0 0; }
+.source-reference { padding: 12px 0; border-top: 1px solid #edf0f5; }
+.source-reference:last-child { padding-bottom: 0; }
+.source-reference-title { display: flex; align-items: flex-start; gap: 7px; line-height: 1.8; }
+.source-reference-title strong { font-size: 11px; font-weight: 500; color: #62768f; overflow-wrap: anywhere; }
+.source-reference .source-number { width: auto; min-width: 26px; padding: 0 3px; }
+.source-reference .source-page { margin-left: 33px; }
+.source-card .source-reference p { margin: 7px 0 0 33px; }
+@media (max-width: 650px) {
+  .answer-sources .source-grid { grid-template-columns: 1fr; }
+}

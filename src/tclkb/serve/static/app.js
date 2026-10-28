@@ -243,7 +243,21 @@
       if (inCode) { code.push(line); continue; }
       if (line.includes("|") && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])) {
         closeList();
-        const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((cell) => inlineMarkdown(cell.trim()));
+        const cells = (row) => {
+          const value = row.trim(), parts = [];
+          let cell = "", escaped = false;
+          for (const char of value) {
+            if (escaped) { cell += char === "|" || char === "\\" ? char : "\\" + char; escaped = false; }
+            else if (char === "\\") escaped = true;
+            else if (char === "|") { parts.push(cell); cell = ""; }
+            else cell += char;
+          }
+          if (escaped) cell += "\\";
+          parts.push(cell);
+          if (value.startsWith("|")) parts.shift();
+          if (parts[parts.length - 1] === "" && value.endsWith("|")) parts.pop();
+          return parts.map((part) => inlineMarkdown(part.trim()));
+        };
         html += `<div class="param-table-wrap"><table class="markdown-table"><thead><tr>${cells(line).map((cell) => `<th>${cell}</th>`).join("")}</tr></thead><tbody>`;
         i += 2;
         while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
@@ -266,18 +280,69 @@
     return html;
   }
 
+  function groupSources(sources) {
+    const groups = new Map();
+    sources.forEach((source, index) => {
+      let key = "";
+      const id = source.document_id;
+      if (Number.isSafeInteger(id) && id > 0) key = `id:${id}`;
+      else if (typeof id === "string" && id.trim()) {
+        const trimmed = id.trim();
+        if (/^[0-9]+$/.test(trimmed)) {
+          if (Number.isSafeInteger(Number(trimmed)) && Number(trimmed) > 0) key = `id:${Number(trimmed)}`;
+        } else key = `id:${trimmed}`;
+      }
+      if (!key) {
+        const path = source.canonical_source_path || source.source_path;
+        if (typeof path === "string" && path.trim()) {
+          // Normalize redundant ./ segments only. Do not equate basenames,
+          // case, backslashes or .. paths without filesystem evidence.
+          const normalized = path.trim().split("/").filter(part => part !== ".").join("/");
+          if (normalized) key = `path:${normalized}`;
+        }
+      }
+      if (!key) {
+        const link = sourceLink(source);
+        if (link) {
+          const url = new URL(link, window.location.origin);
+          url.hash = "";
+          key = `url:${url.href}`; // Query strings may identify different files.
+        }
+      }
+      const identified = Boolean(key);
+      if (!key) key = `unknown:${index}`;
+      if (!groups.has(key)) groups.set(key, { identified, entries: [] });
+      groups.get(key).entries.push({ source, index });
+    });
+    return [...groups.values()];
+  }
+
   function renderSource(source, index) {
     const url = sourceLink(source);
-    const title = source.doc_title || source.model || "原始资料";
     const page = source.page ? `第 ${source.page} 页` : (source.param_name || source.param_key ? "产品参数" : "网页资料");
     const snippet = source.text || source.excerpt || "";
-    return `<article class="source-card"><div class="source-title"><span class="source-number">${index + 1}</span><strong>${esc(title)}</strong></div><div class="source-page"><span>${esc(page)}</span>${url ? linkMarkup(url, "查看原文 ↗") : `<span>原文暂不可用</span>`}</div>${snippet ? `<details><summary>查看引用片段</summary><p>${esc(snippet)}</p></details>` : ""}</article>`;
+    const label = [source.model, source.param_name || source.param_key].filter(Boolean).join(" · ") || "引用片段";
+    return `<li class="source-reference" data-source-ref="${index + 1}"><div class="source-reference-title"><span class="source-number">[${index + 1}]</span><strong>${esc(label)}</strong></div><div class="source-page"><span>${esc(page)}</span>${url ? linkMarkup(url, "查看此处原文 ↗") : `<span>原文暂不可用</span>`}</div>${snippet ? `<p>${esc(snippet)}</p>` : ""}</li>`;
+  }
+
+  function renderSourceGroup(group, index) {
+    const sources = group.entries.map(entry => entry.source);
+    const title = sources.find(source => source.doc_title)?.doc_title || "原始资料";
+    const models = [...new Set(sources.map(source => source.model).filter(Boolean))];
+    const pages = [...new Set(sources.map(source => Number(source.page)).filter(page => Number.isInteger(page) && page > 0))].sort((a, b) => a - b);
+    const page = pages.length ? `第 ${pages.join("、")} 页` : "未标页码";
+    const url = sources.map(sourceLink).find(Boolean);
+    return `<article class="source-card" data-source-group="${index + 1}"><div class="source-title"><span class="source-file-label">${group.identified ? "原始资料" : "来源待确认"}</span><strong>${esc(title)}</strong></div>${models.length ? `<p class="source-models">引用型号：${esc(models.join("、"))}</p>` : ""}<div class="source-page"><span>${esc(page)} · ${sources.length} 条引用</span>${url ? linkMarkup(url, "查看原文 ↗") : `<span>原文暂不可用</span>`}</div><details class="source-citations"><summary>查看 ${sources.length} 条引用及参数出处</summary><ol class="source-reference-list">${group.entries.map(entry => renderSource(entry.source, entry.index)).join("")}</ol></details></article>`;
   }
 
   function renderAnswer(answer, question) {
     const sources = Array.isArray(answer.sources) ? answer.sources : [];
+    const groups = groupSources(sources);
+    const documentCount = groups.filter(group => group.identified).length;
+    const unknownCount = sources.length - groups.filter(group => group.identified).reduce((count, group) => count + group.entries.length, 0);
+    const sourceHeading = [documentCount ? `${documentCount} 份原始资料` : "", `${sources.length} 条引用`, unknownCount ? `${unknownCount} 条来源待确认` : ""].filter(Boolean).join(" · ");
     const type = answer.refused ? "资料边界" : answer.intent === "param_query" || answer.intent === "compare" ? "产品参数" : "知识解答";
-    $("answer-region").innerHTML = `<article class="answer-card"><div class="answer-header"><div><div class="answer-kicker"><span class="status-dot"></span>${esc(type)}</div><h3>${esc(question)}</h3></div><div class="answer-actions"><button type="button" class="small-button" data-copy-answer>复制答案</button><button type="button" class="small-button" data-close-answer aria-label="收起答案">收起</button></div></div><div class="answer-body">${answer.refused ? `<div class="answer-empty-note">现有资料还不足以确认这个问题。你可以尝试补充完整型号，或查看相关原文。</div>` : ""}${markdown(answer.text || "暂时没有可展示的答案，请换一种方式提问。")}</div>${sources.length ? `<div class="answer-sources"><h4>${sources.length} 处参考来源 · 重要信息可点击原文核对</h4><div class="source-grid">${sources.map(renderSource).join("")}</div></div>` : ""}</article>`;
+    $("answer-region").innerHTML = `<article class="answer-card"><div class="answer-header"><div><div class="answer-kicker"><span class="status-dot"></span>${esc(type)}</div><h3>${esc(question)}</h3></div><div class="answer-actions"><button type="button" class="small-button" data-copy-answer>复制答案</button><button type="button" class="small-button" data-close-answer aria-label="收起答案">收起</button></div></div><div class="answer-body">${answer.refused ? `<div class="answer-empty-note">现有资料还不足以确认这个问题。你可以尝试补充完整型号，或查看相关原文。</div>` : ""}${markdown(answer.text || "暂时没有可展示的答案，请换一种方式提问。")}</div>${sources.length ? `<div class="answer-sources"><h4>${esc(sourceHeading)}</h4><div class="source-grid">${groups.map(renderSourceGroup).join("")}</div></div>` : ""}</article>`;
   }
 
   async function askQuestion(question) {
@@ -731,7 +796,7 @@
 
   async function copyAnswer() {
     if (!state.lastAnswer) return;
-    const text = `${state.lastQuestion}\n\n${state.lastAnswer.text || ""}\n\n${(state.lastAnswer.sources || []).map((source, index) => `${index + 1}. ${source.doc_title || source.model || "原始资料"}${source.page ? ` · 第 ${source.page} 页` : ""}${sourceLink(source) ? `\n${new URL(sourceLink(source), location.origin).href}` : ""}`).join("\n")}`;
+    const text = `${state.lastQuestion}\n\n${state.lastAnswer.text || ""}\n\n${(state.lastAnswer.sources || []).map((source, index) => `${index + 1}. ${[source.doc_title || "原始资料", source.model, source.param_name || source.param_key].filter(Boolean).join(" · ")}${source.page ? ` · 第 ${source.page} 页` : ""}${sourceLink(source) ? `\n${new URL(sourceLink(source), location.origin).href}` : ""}`).join("\n")}`;
     try {
       await navigator.clipboard.writeText(text); toast("答案与参考来源已复制。");
     } catch {

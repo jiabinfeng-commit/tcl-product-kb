@@ -213,7 +213,10 @@ def create_app() -> FastAPI:
         from .catalog import source_links, safe_web_url
         from .pipeline import get_pipeline
         try:
-            source_links(get_pipeline()["index"], d["sources"])
+            # SQL answers already carry registered document IDs. Resolving
+            # their source links needs the catalog, not embedding state.
+            index = None if a.intent in {"param_query", "compare"} else get_pipeline()["index"]
+            source_links(index, d["sources"])
         except Exception:  # 出处预览故障不应丢掉已经完成的问答。
             for source in d["sources"]:
                 source["open_url"] = safe_web_url(source.get("source_url"))

@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -208,6 +209,242 @@ def _answer_param(r: RouteResult, question: str) -> Answer:
 
 
 # ============================================================
+# ②a.1 多型号参数对比（仍然只走 SQL）
+# ============================================================
+
+def _compare_products(models, category_id: str = "") -> list[dict]:
+    """Resolve comparison identities against the database.
+
+    Model regexes are only candidates.  A comparison is allowed to render
+    facts only after every requested identity has a real ``products`` row.
+    This also prevents a short, cross-category model from silently selecting
+    whichever YAML rule happened to run first.
+    """
+    if not models:
+        return []
+    from ..storage import pg
+
+    wanted = list(dict.fromkeys(m.normalized for m in models))
+    sql = """
+        SELECT id, category_id, model, model_normalized, series, size_hint
+        FROM products
+        WHERE model_normalized = ANY(%s)
+    """
+    params = [wanted]
+    if category_id:
+        sql += " AND category_id = %s"
+        params.append(category_id)
+    sql += " ORDER BY model_normalized, category_id, id"
+    pg.load_env()
+    with pg.connect() as conn, conn.cursor() as cur:
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+    return [{"id": row[0], "category_id": row[1], "model": row[2],
+             "model_normalized": row[3], "series": row[4] or "",
+             "size_hint": row[5] or ""} for row in rows]
+
+
+def _query_compare_rows(products: list[dict], param_keys: list[str] | None = None):
+    """Read all comparison cells and their provenance from EAV SQL."""
+    if not products:
+        return [], ""
+    from ..storage import pg
+
+    keys = list(dict.fromkeys(param_keys or []))
+    sql = """
+        SELECT p.model_normalized, p.model, p.category_id,
+               pp.parameter_key, pp.value_text, pp.value_num, pp.value_raw,
+               pp.source_page, pp.value_source, pp.confidence,
+               d.id, d.title, d.source_url, pp.source_excerpt,
+               pd.name, pd.unit, d.source_path, d.doc_type
+        FROM products p
+        JOIN product_parameters pp ON pp.product_id = p.id
+        LEFT JOIN documents d ON d.id = pp.source_doc_id
+        LEFT JOIN parameters pd ON pd.category_id = p.category_id
+                              AND pd.key = pp.parameter_key
+        WHERE p.id = ANY(%s)
+    """
+    args: list = [[int(p["id"]) for p in products]]
+    if keys:
+        sql += " AND pp.parameter_key = ANY(%s)"
+        args.append(keys)
+    sql += " ORDER BY p.model_normalized, pp.parameter_key"
+    pg.load_env()
+    with pg.connect() as conn, conn.cursor() as cur:
+        cur.execute(sql, args)
+        rows = cur.fetchall()
+    out = []
+    for (model, model_raw, cat, key, value_text, value_num, value_raw,
+         page, value_source, confidence, doc_id, title, url, excerpt,
+         name, unit, source_path, doc_type) in rows:
+        out.append({"model": model, "model_raw": model_raw,
+                    "category_id": cat, "param_key": key,
+                    "value_text": value_text, "value_num": value_num,
+                    "value_raw": value_raw, "page": page,
+                    "value_source": value_source, "confidence": confidence,
+                    "document_id": doc_id, "doc_title": title,
+                    "source_url": url, "text": excerpt,
+                    "param_name": name or key, "unit": unit or "",
+                    "source_path": source_path or "", "doc_type": doc_type or ""})
+    return out, sql
+
+
+def _md_cell(value: object) -> str:
+    """Keep user-visible Markdown tables structurally valid and unambiguous."""
+    text = "" if value is None else str(value)
+    return re.sub(r"[\r\n]+", " ", text).replace("\\", "\\\\").replace("|", r"\|")
+
+
+def _compare_value(row: dict) -> tuple[str, str]:
+    """Return display value and a source-quality warning, without guessing."""
+    if not row.get("document_id") or not str(row.get("text") or "").strip():
+        return "资料未收录", "参数值缺少可核验出处，未在对比表中展示"
+    path = row.get("source_path") or row.get("source_url") or ""
+    if str(path).split("?", 1)[0].lower().endswith(".pdf") and (
+            not isinstance(row.get("page"), int) or isinstance(row.get("page"), bool)
+            or row["page"] < 1):
+        return "资料未收录", "PDF 参数缺少有效页码，未在对比表中展示"
+    if row.get("value_text") is not None and row["value_text"] != "":
+        value = row["value_text"]
+    elif row.get("value_raw") is not None and row["value_raw"] != "":
+        value = row["value_raw"]
+    elif row.get("value_num") is not None:
+        value = f"{row['value_num']}{row.get('unit') or ''}"
+    else:
+        return "资料未收录", "参数值没有可展示原值，未在对比表中展示"
+    page = f"（第 {row['page']} 页）" if row.get("page") else ""
+    return f"{value}{page}", ""
+
+
+def _answer_compare(r: RouteResult, question: str) -> Answer:
+    """Render a sourced side-by-side comparison from PostgreSQL only."""
+    a = Answer(question=question, intent="compare", route=r.to_dict())
+    if len(list(dict.fromkeys(m.normalized for m in r.models))) < 2:
+        a.text = "对比至少需要两个不同的完整型号，请把型号写清楚。"
+        a.confidence = 0.3
+        a.refused = True
+        a.warnings.append("对比型号不足")
+        return a
+
+    # A regex category is not evidence of database ownership. Filter only
+    # when the user explicitly names a category, then inspect all candidates.
+    explicit_category = get_registry().match_text(question)
+    products = _compare_products(r.models, explicit_category or "")
+    wanted = list(dict.fromkeys(m.normalized for m in r.models))
+    by_model = defaultdict(list)
+    for product in products:
+        by_model[product["model_normalized"]].append(product)
+    missing = [model for model in wanted if model not in by_model]
+    if missing:
+        a.text = ("以下型号的资料未收录，无法生成可靠对比："
+                  + "、".join(missing) + "。请核对型号或先导入对应说明书。")
+        a.confidence = 0.2
+        a.refused = True
+        a.warnings.append("数据库中没有每个待比较型号的产品记录")
+        return a
+
+    categories = {p["category_id"] for p in products}
+    if len(categories) != 1:
+        a.text = "这些型号属于不同品类，当前没有经过定义的跨品类可比维度，暂不能生成可靠对比。"
+        a.confidence = 0.2
+        a.refused = True
+        a.warnings.append("跨品类比较没有可验证的共同比较合同")
+        return a
+    # An ambiguous duplicate in the database is itself insufficient evidence.
+    if any(len(by_model[m]) != 1 for m in wanted):
+        a.text = "型号在资料库中对应多个品类记录，无法安全确定比较对象。请补充品类。"
+        a.confidence = 0.2
+        a.refused = True
+        a.warnings.append("型号到产品记录的映射不唯一")
+        return a
+    products = [by_model[m][0] for m in wanted]
+    if len(products) > 3:
+        a.text = "一次可对比两到三款产品，请缩小比较范围。"
+        a.refused = True
+        a.confidence = 0.3
+        return a
+    from .router import match_params
+    category = get_registry().get(products[0]["category_id"])
+    requested_keys, _, _ = match_params(question, [category])
+    rows, sql = _query_compare_rows(products, requested_keys or None)
+    a.sql_used = sql
+    row_by_key_model = {}
+    key_names = {}
+    for row in rows:
+        row_by_key_model[(row["model"], row["param_key"])] = row
+        key_names[row["param_key"]] = row["param_name"]
+    # Stable configuration order; unknown legacy keys sort by name, never by
+    # set iteration or SQL arrival order. Explicit requests keep every key.
+    found_keys = set(requested_keys or [row["param_key"] for row in rows])
+    names = {p.key: p.name for p in category.parameters}
+    key_names = {**names, **key_names}
+    keys = [p.key for p in category.parameters if p.key in found_keys]
+    keys += sorted(found_keys - set(keys))
+    if not keys:
+        a.text = "这些型号的参数表里没有可用于对比的已收录字段。"
+        a.confidence = 0.25
+        a.refused = True
+        a.warnings.append("比较查询没有返回参数记录")
+        return a
+
+    common, unilateral = [], []
+    rendered: dict[tuple[str, str], str] = {}
+    for key in keys:
+        present = 0
+        for product in products:
+            row = row_by_key_model.get((product["model_normalized"], key))
+            if row:
+                value, warning = _compare_value(row)
+                rendered[(product["model_normalized"], key)] = value
+                if warning:
+                    a.warnings.append(f"{product['model_normalized']}·{key}：{warning}")
+                if value != "资料未收录":
+                    present += 1
+                    a.sources.append({
+                        "type": "database", "model": row["model"],
+                        "param_key": row["param_key"], "page": row["page"],
+                        "value_source": row["value_source"],
+                        "confidence": row["confidence"],
+                        "param_name": row["param_name"],
+                        "document_id": row["document_id"],
+                        "doc_title": row["doc_title"],
+                        "source_url": row["source_url"], "text": row["text"],
+                    })
+                    rendered[(product["model_normalized"], key)] += f" [{len(a.sources)}]"
+            else:
+                rendered[(product["model_normalized"], key)] = "资料未收录"
+        (common if present == len(products) else unilateral).append(key)
+
+    headers = ["参数"] + [p["model"] for p in products]
+    def table(group: list[str]) -> list[str]:
+        lines = ["| " + " | ".join(_md_cell(h) for h in headers) + " |",
+                 "| " + " | ".join("---" for _ in headers) + " |"]
+        for key in group:
+            lines.append("| " + " | ".join(
+                [_md_cell(key_names.get(key, key))] +
+                [_md_cell(rendered[(p["model_normalized"], key)]) for p in products]
+            ) + " |")
+        return lines
+
+    sections = []
+    if common:
+        sections += ["**共同收录参数**", "", *table(common)]
+    if unilateral:
+        if sections:
+            sections.append("")
+        sections += ["**单方收录或缺失参数**（缺失侧显示“资料未收录”）", "", *table(unilateral)]
+    a.text = "\n".join(sections)
+    a.confidence = 0.9 if common else 0.65
+    if not a.sources:
+        a.refused = True
+        a.confidence = 0.2
+        a.warnings.append("比较参数没有可核验出处")
+    if any(re.search(p, question or "", re.I) for p in (r"哪个好", r"哪款", r"哪个更")):
+        a.text += "\n\n以上为有原文依据的参数对照；如需选购建议，请补充使用需求。"
+    return a
+
+
+# ============================================================
 # ②b 文档问答
 # ============================================================
 
@@ -369,6 +606,10 @@ def ask(question: str, llm_cfg: LLMConfig | None = None,
 
     if r.intent == "param_query":
         return _answer_param(r, question)
+    if r.intent == "compare":
+        # Comparison is a structured SQL read just like a single-model
+        # parameter query; it must not initialize embeddings or call an LLM.
+        return _answer_compare(r, question)
     p = get_pipeline(llm_cfg)
     if r.intent == "doc_qa":
         return _answer_qa(r, question, p["index"], p["llm"], top_k)

@@ -65,6 +65,21 @@ class RetrievalChecks(unittest.TestCase):
         result=route("C11显示E5是什么意思")
         self.assertIn("C11",[m.normalized for m in result.models])
 
+    def test_fault_code_word_orders_and_negative_model_context(self):
+        # Shared query/corpus boundaries still apply when the code comes first.
+        for question, expected in [
+            ("E0故障码是什么问题", ["E0"]),
+            ("E5是什么故障", ["E5"]),
+            ("空调显示E5是什么意思", ["E5"]),
+            ("故障代码为：E0", ["E0"]),
+            ("C11的故障", []),
+            ("C11显示效果怎么样", []),
+            ("E5.1是什么故障", []),
+            ("KFR-35GW/E5是什么故障", []),
+        ]:
+            with self.subTest(question=question):
+                self.assertEqual(fault_codes(question), expected)
+
     def test_complete_model_identity_and_size(self):
         self.assertTrue(identifiers_match(Chunk("",doc_title="55T7E"),["55T7E"],[]))
         for title in ["85T7E","155T7E","55T7EPRO"]:

@@ -467,8 +467,9 @@ def _validated(doc: ParsedDoc,record: ParamRecord,models: dict) -> ParamRecord |
     if pdef.value_type in {ValueType.NUMBER,ValueType.INTEGER}:
         if not re.search(r"(?<![A-Za-z0-9.+-])"+re.escape(record.value_raw)+r"(?![A-Za-z0-9.])",excerpt):
             return None  # 44Hz must not be borrowed from 144Hz by substring.
-        if not re.fullmatch(r"\s*[+-]?\d+(?:\.\d+)?(?:\s*[-~～—至x×*]\s*\d+(?:\.\d+)?)?\s*[A-Za-z0-9%℃°/²㎡\u4e00-\u9fff]*(?:[（(]±[\d.%]+[)）])?\s*",record.value_raw):return None
-        if nv.value_num is None and not any("范围值" in w for w in nv.warnings):return None
+        from ..normalize.values import complete_measurement
+        if not (complete_measurement(record.value_raw) or re.fullmatch(r"\s*[+-]?\d+(?:\.\d+)?(?:\s*[-~～—至x×*]\s*\d+(?:\.\d+)?)?\s*[A-Za-z0-9%℃°/²㎡\u4e00-\u9fff]*(?:[（(]±[\d.%]+[)）])?\s*",record.value_raw)):return None
+        if nv.value_num is None and not nv.preserved_only:return None
     if nv.value_num is not None and not math.isfinite(nv.value_num):return None
     if pdef.value_type is ValueType.INTEGER and nv.value_num is not None:
         number = re.match(r"\s*([+-]?\d+(?:\.\d+)?)",record.value_raw)

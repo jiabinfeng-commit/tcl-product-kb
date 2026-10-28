@@ -270,17 +270,51 @@ def _geometry_binding(section, model, label, value, orientation, names, category
     return False
 
 
+def _label_units(text):
+    """读取括号内的完整单位，包括 kg/12h 和嵌套括号中的 dB(A)。"""
+    from ..normalize.values import unit_signature
+    text = text.replace('（', '(').replace('）', ')')
+    depth, start, units = 0, 0, []
+    for index, char in enumerate(text):
+        if char == '(':
+            if depth == 0:
+                start = index + 1
+            depth += 1
+        elif char == ')' and depth:
+            depth -= 1
+            if depth == 0:
+                content = text[start:index].strip()
+                if unit_signature(content) is not None or re.fullmatch(
+                        r'[A-Za-z0-9μu%℃°/²㎡•·⋅]+|英寸|吋|寸|瓦|伏|安|赫兹|升|公斤|千克|分贝|匹|平方米', content):
+                    units.append(content)
+    return units
+
+
+def _unit_matches_value(unit, raw, pdef):
+    from ..normalize.values import unit_signature, complete_measurement, normalize_value, valid_numeric_evidence
+    signature = unit_signature(unit)
+    if signature is None:
+        return False
+    measurement = complete_measurement(raw)
+    actual = unit_signature(measurement[1]) if measurement else None
+    if actual is not None:
+        if signature != actual and not (signature == ('db', '') and actual == ('db(A)', '')):
+            return False
+        return valid_numeric_evidence(normalize_value(raw, pdef))
+    if pdef.dimensionless and signature[0] == signature[1]:
+        return True
+    # 裸数字不能继承不同测试基准或加权方式，却仍按配置默认单位存成标量。
+    return (signature == unit_signature(pdef.normalized_unit)
+            and valid_numeric_evidence(normalize_value('1 ' + unit, pdef)))
+
+
 def _explicit_unit_matches(section, model, label, value, orientation, category, key):
     """Do not silently replace a separate source unit with the schema default."""
     from ..config.schemas import ValueType
-    from ..normalize.values import normalize_value
     pdef = category.get_parameter(key)
     if pdef.value_type not in {ValueType.NUMBER, ValueType.INTEGER}:
         return True
-    units = []
-    for content in re.findall(r"[（(]([^（）()]{1,16})[）)]", label.text):
-        if re.fullmatch(r"[A-Za-zμu%℃°/²㎡]+|英寸|吋|寸|瓦|伏|安|赫兹|升|公斤|千克|分贝|匹|平方米", content):
-            units.append(content)
+    units = _label_units(label.text)
     anchors = [cell for cell in section.cells if cell.text.strip() in {"单位", "Unit", "unit", "UNIT"}]
     for anchor in anchors:
         if section.geometry:
@@ -295,11 +329,7 @@ def _explicit_unit_matches(section, model, label, value, orientation, category, 
             units.extend(cell.text.strip() for cell in section.cells
                          if cell.row == anchor.row and cell.col == value.col and _plain(cell))
     for unit in units:
-        if pdef.dimensionless and re.fullmatch(r"([A-Za-z]+)\s*/\s*\1", unit, re.I):
-            continue
-        check = normalize_value("1 " + unit, pdef)
-        if check.value_num is None or any(word in warning for warning in check.warnings
-                for word in ("未知单位", "单位不一致", "无法", "近似")):
+        if not _unit_matches_value(unit, value.text.strip(), pdef):
             return False
     return True
 
@@ -313,7 +343,7 @@ def validate_record_units(section: TableSection, record: ParamRecord, category) 
     """
     from ..config.schemas import ValueType
     from ..extract.params import _dedupe_value
-    from ..normalize.values import normalize_value
+    from ..normalize.values import normalize_value, complete_measurement, valid_numeric_evidence
     if section.ambiguous or record.category_id != category.id:
         return False
     if type(record.row) is not int or type(record.col) is not int:
@@ -331,9 +361,13 @@ def validate_record_units(section: TableSection, record: ParamRecord, category) 
         return True
     units = []
     unit_word = r"[A-Za-zμu%℃°/²㎡]+|英寸|吋|寸|瓦|伏|安|赫兹|升|公斤|千克|分贝|匹|平方米"
-    units.extend(re.findall(r"[+-]?\d+(?:\.\d+)?\s*(" + unit_word + r")", value.text))
-    units.extend(content for content in re.findall(r"[（(]([^（）()]{1,16})[）)]", record.param_raw)
-                 if re.fullmatch(unit_word, content))
+    measurement = complete_measurement(record.value_raw)
+    if measurement:
+        if not valid_numeric_evidence(normalize_value(record.value_raw, pdef)):
+            return False
+    else:
+        units.extend(re.findall(r"[+-]?\d+(?:\.\d+)?\s*(" + unit_word + r")", value.text))
+    units.extend(_label_units(record.param_raw))
     labels = [cell for cell in section.cells if _parameter_key(cell.text, category) == record.param_key]
     unit_anchors = [cell for cell in section.cells if cell.text.strip() in {"单位", "Unit", "unit", "UNIT"}]
     if section.geometry:
@@ -360,11 +394,7 @@ def validate_record_units(section: TableSection, record: ParamRecord, category) 
                 if unit is not None and _plain(unit):
                     units.append(unit.text.strip())
     for unit in units:
-        if pdef.dimensionless and re.fullmatch(r"([A-Za-z]+)\s*/\s*\1", unit, re.I):
-            continue
-        check = normalize_value("1 " + unit, pdef)
-        if check.value_num is None or any(word in warning for warning in check.warnings
-                for word in ("未知单位", "单位不一致", "无法", "近似")):
+        if not _unit_matches_value(unit, record.value_raw, pdef):
             return False
     return True
 

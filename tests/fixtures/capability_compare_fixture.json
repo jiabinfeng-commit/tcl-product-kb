@@ -1,0 +1,156 @@
+{
+  "fixture_kind": "historical_parameter_snapshot_mock",
+  "source": "work/model_switch/parameter-baseline.json; real historical snapshot copied for offline D1 probe",
+  "warning": "This fixture is not a live PostgreSQL assertion and is not used to claim production DB state.",
+  "products": [
+    {
+      "id": 17,
+      "model": "BCD-185WF2",
+      "category_id": "refrigerator",
+      "name": "BCD-185WF2",
+      "model_normalized": "BCD185WF2",
+      "series": "BCD185WF2",
+      "size_hint": ""
+    },
+    {
+      "id": 18,
+      "model": "BCD-206TFA1",
+      "category_id": "refrigerator",
+      "name": "BCD-206TFA1",
+      "model_normalized": "BCD206TFA1",
+      "series": "BCD206TFA1",
+      "size_hint": ""
+    },
+    {
+      "id": 188,
+      "model": "BCD-188WF2",
+      "category_id": "refrigerator",
+      "name": "BCD-188WF2",
+      "model_normalized": "BCD188WF2",
+      "series": "BCD188WF2",
+      "size_hint": ""
+    },
+    {
+      "id": 32,
+      "model": "L32A71C",
+      "category_id": "tv",
+      "name": "L32A71C",
+      "model_normalized": "L32A71C",
+      "series": "L32A71C",
+      "size_hint": "32"
+    }
+  ],
+  "parameter_rows": [
+    [
+      "refrigerator",
+      "BCD185WF2",
+      "freezer_volume",
+      "61L",
+      61.0,
+      "61.0l",
+      17,
+      7,
+      "BCD-185WF2 · 冷冻室容积：61L"
+    ],
+    [
+      "refrigerator",
+      "BCD185WF2",
+      "fridge_volume",
+      "124L",
+      124.0,
+      "124.0l",
+      17,
+      7,
+      "BCD-185WF2 · 冷藏室容积：124L"
+    ],
+    [
+      "refrigerator",
+      "BCD185WF2",
+      "total_volume",
+      "185L",
+      185.0,
+      "185.0l",
+      17,
+      7,
+      "BCD-185WF2 · 总容积：185L"
+    ],
+    [
+      "refrigerator",
+      "BCD206TFA1",
+      "freezer_volume",
+      "53L",
+      53.0,
+      "53.0l",
+      18,
+      7,
+      "BCD-206TFA1 · 冷冻室容积：53L"
+    ],
+    [
+      "refrigerator",
+      "BCD206TFA1",
+      "fridge_volume",
+      "112L",
+      112.0,
+      "112.0l",
+      18,
+      7,
+      "BCD-206TFA1 · 冷藏室容积：112L"
+    ],
+    [
+      "refrigerator",
+      "BCD206TFA1",
+      "total_volume",
+      "206L",
+      206.0,
+      "206.0l",
+      18,
+      7,
+      "BCD-206TFA1 · 总容积：206L"
+    ],
+    [
+      "refrigerator",
+      "BCD188WF2",
+      "freezer_volume",
+      "61L 64L 63L",
+      61.0,
+      "61.0l",
+      17,
+      7,
+      "BCD-188WF2 · 冷冻室容积：61L 64L 63L"
+    ],
+    [
+      "refrigerator",
+      "BCD188WF2",
+      "fridge_volume",
+      "124L 126L 125L",
+      124.0,
+      "124.0l",
+      17,
+      7,
+      "BCD-188WF2 · 冷藏室容积：124L 126L 125L"
+    ],
+    [
+      "refrigerator",
+      "BCD188WF2",
+      "total_volume",
+      "185L 190L 188L",
+      185.0,
+      "185.0l",
+      17,
+      7,
+      "BCD-188WF2 · 总容积：185L 190L 188L"
+    ],
+    [
+      "tv",
+      "L32A71C",
+      "rated_power",
+      "45W",
+      45.0,
+      "45.0w",
+      29,
+      26,
+      "其它信息\n23\n型号\n伴音输出\n声压级\n额定消\n耗功率\n主机尺寸(带底座)\n(宽X高X厚mm)\n主机质量 (kg)\nL40A71C\n≥75dB\n65W\n约102\n928X590X180\n约10\nL42A71C\n≥75dB\n70W\n约106\n954.7X600X180\n \n约11\nL48A71C\n≥75dB\n80W\n约121\n1088X681X195\n约16.5\n整机技术规格\n可视图像\n对角线尺寸(cm)\nL32A71C\n≥72dB\n45W\n约80\n736X470X155\n约7\nL55A71C\n≥75dB\n100W\n约139\n1243X773X230\n约23\n·工作电压：220V~ 50Hz  ("
+    ]
+  ],
+  "products_id_warning": "Product ids in this fixture are artificial stable identifiers, not claims about current database primary keys."
+}

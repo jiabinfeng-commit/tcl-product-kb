@@ -132,6 +132,8 @@ class NormalizedValue:
     unit: str = ""
     enum_value: str = ""
     warnings: list[str] = field(default_factory=list)
+    # 范围值和不同测试基准的量值可以展示，但不能按配置单位参与 SQL 标量比较。
+    preserved_only: bool = False
 
     @property
     def is_empty(self) -> bool:
@@ -173,6 +175,50 @@ def _clean(s: str) -> str:
     return _CJK_SPACE.sub(" ", s).strip()
 
 
+def unit_signature(unit: str) -> tuple[str, str] | None:
+    """识别完整单位，保留分母和加权方式。
+
+    仅采用显式别名，不混淆大小写代表的量级。kg/12h 与 kg/24h 是不同测试基准，
+    不假定它们可以线性折算。
+    """
+    unit = re.sub(r"\s+", "", unit).replace("／", "/").replace("（", "(").replace("）", ")")
+    unit = re.sub(r"kW[•·⋅*]h", "kWh", unit)
+    atoms = {**{unit: unit for unit in UNIT_ALIASES.values()}, **UNIT_ALIASES,
+             "kWh": "kwh", "kwh": "kwh",
+             "h": "h", "小时": "h", "hour": "h", "hours": "h",
+             "y": "y", "年": "y", "year": "y", "d": "d", "天": "d", "日": "d",
+             "min": "min", "分钟": "min"}
+    if unit in {"dB(A)", "db(A)", "DB(A)"}:
+        return "db(A)", ""
+    if unit in atoms:
+        return atoms[unit], ""
+    parts = unit.split("/")
+    if len(parts) != 2 or parts[0] not in atoms:
+        return None
+    denominator = re.fullmatch(r"(\d+(?:\.\d+)?)?([^0-9]+)", parts[1])
+    if not denominator or denominator[2] not in atoms:
+        return None
+    factor = float(denominator[1] or 1)
+    if factor <= 0:
+        return None
+    base = atoms[denominator[2]]
+    return atoms[parts[0]], (f"{factor:g}" if factor != 1 else "") + base
+
+
+def complete_measurement(text: str) -> tuple[str, str] | None:
+    """只接受带已知完整单位的量值，不能只命中数字前缀。"""
+    match = re.fullmatch(r"\s*([+-]?\d+(?:\.\d+)?)\s*(\S.*?)\s*", _clean(text))
+    if match and unit_signature(match[2]) is not None:
+        return match[1], match[2]
+    return None
+
+
+def valid_numeric_evidence(value: NormalizedValue) -> bool:
+    return (value.value_num is not None or value.preserved_only) and not any(
+        word in warning for warning in value.warnings
+        for word in ("未知单位", "单位不一致", "无法", "近似"))
+
+
 # ============================================================
 # 主归一化
 # ============================================================
@@ -200,6 +246,7 @@ def normalize_value(raw: str, pdef: ParameterDef) -> NormalizedValue:
         interval = re.fullmatch(
             r"\s*\d+(?:\.\d+)?\s*[-~～—至]\s*\d+(?:\.\d+)?\s*([A-Za-z0-9㎡℃°/²]*)", text)
         if interval:
+            out.preserved_only = True
             unit_raw = interval.group(1)
             std = UNIT_ALIASES.get(unit_raw) or UNIT_ALIASES.get(unit_raw.lower()) if unit_raw else None
             out.unit = std or unit_raw or target_unit or ""
@@ -229,6 +276,36 @@ def normalize_value(raw: str, pdef: ParameterDef) -> NormalizedValue:
                 out.warnings.append(f"单位不一致：值={std} 期望={target_unit}（未做换算）")
             out.value_text = f"{out.value_num:g}{out.unit}"
             out.warnings.append(f"乘法规格 {a}×{b} → {out.value_num:g}")
+            return out
+
+        # 简单单位正则不能静默丢掉 /12h、•h/y 或 (A)，即使数字前缀看似合理。
+        scalar = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)\s*(.+)", text)
+        if scalar and re.search(r"[/／•·⋅(（]", scalar[2]):
+            unit_raw = scalar[2]
+            signature = unit_signature(unit_raw)
+            target = unit_signature(target_unit) if target_unit else None
+            out.value_text, out.unit = text, re.sub(r"\s+", "", unit_raw)
+            if signature is None:
+                out.warnings.append(f"未知单位「{unit_raw}」（完整量值保留）")
+                return out
+            compatible = signature == target or not target_unit
+            if signature == ("db(A)", "") and target == ("db", ""):
+                compatible = True
+            if pdef.dimensionless and signature[0] == signature[1]:
+                compatible = True
+            if not compatible:
+                # 同分子、不同时间基准的原值仍可展示，但不能直接做 SQL 标量比较。
+                time_basis = r"(?:\d+(?:\.\d+)?)?(?:h|d|y|min)"
+                if (target and signature[0] == target[0]
+                        and re.fullmatch(time_basis, signature[1])
+                        and re.fullmatch(time_basis, target[1])):
+                    out.preserved_only = True
+                    out.warnings.append(f"计量基准不同：原文{out.unit}，配置{target_unit}；保留原文且不折算为单值")
+                else:
+                    out.warnings.append(f"单位不一致：值={out.unit} 期望={target_unit}（未做换算）")
+                return out
+            num = float(scalar[1])
+            out.value_num = int(num) if pdef.value_type is ValueType.INTEGER else num
             return out
 
         m = NUM_UNIT.search(text)
