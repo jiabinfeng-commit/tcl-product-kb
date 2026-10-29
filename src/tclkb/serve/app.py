@@ -35,6 +35,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 STATIC = PROJECT_ROOT / "src" / "tclkb" / "serve" / "static"
+SHOP_DIST = PROJECT_ROOT / "frontend" / "dist"
 
 
 class AskIn(BaseModel):
@@ -238,6 +239,18 @@ def create_app() -> FastAPI:
         return FileResponse(path, media_type=media,
                             content_disposition_type="inline" if media == "application/pdf" else "attachment",
                             filename=filename)
+
+    # ---- 电商前端（Vue 构建产物，SPA 深链接回落到 index.html） ----
+    if SHOP_DIST.exists():
+        dist_root = SHOP_DIST.resolve()
+
+        @app.get("/shop")
+        @app.get("/shop/{path:path}")
+        def shop_page(path: str = "") -> FileResponse:
+            target = (dist_root / path).resolve()
+            if path and target.is_file() and target.is_relative_to(dist_root):
+                return FileResponse(str(target))
+            return FileResponse(str(dist_root / "index.html"))
 
     # ---- 前端页面 ----
     if STATIC.exists():

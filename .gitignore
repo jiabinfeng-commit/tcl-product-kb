@@ -23,6 +23,7 @@
 /data/extracted/*
 /data/eval/*
 /data/index/*
+/data/shop/*
 #    保留目录结构（用 .gitkeep 占位，否则空目录不会进 git）
 !/data/raw/.gitkeep
 !/data/parsed/.gitkeep
@@ -32,6 +33,10 @@
 
 # ---------- 安全网：任何 PDF 都不许进库 ----------
 *.pdf
+
+# ---------- 前端构建产物 ----------
+frontend/node_modules/
+frontend/dist/
 
 # ---------- Python ----------
 __pycache__/

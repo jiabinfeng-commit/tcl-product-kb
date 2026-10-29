@@ -1,0 +1,68 @@
+<script setup>
+import { nextTick, ref, watch } from 'vue'
+import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { cartCount } from './demoStore'
+
+const route = useRoute()
+const main = ref(null)
+
+watch(
+  () => route.fullPath,
+  async () => {
+    await nextTick()
+    main.value?.focus({ preventScroll: true })
+  },
+)
+</script>
+
+<template>
+  <a class="skip-link" href="#main">跳到主内容</a>
+
+  <p class="demo-strip" role="note">
+    演示站：商品价格、库存与促销均为模拟数据（<code>is_mock</code>），不代表真实经营信息。
+  </p>
+
+  <header class="site-header">
+    <div class="nav-shell">
+      <RouterLink class="brand" to="/" aria-label="TCL 家电商城首页">
+        <span class="brand-mark">TCL</span>
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-name">家电商城</span>
+      </RouterLink>
+
+      <nav class="main-nav" aria-label="主导航">
+        <RouterLink to="/" class="nav-link" exact-active-class="is-active">首页</RouterLink>
+        <RouterLink to="/guide" class="nav-link" active-class="is-active">导购</RouterLink>
+        <RouterLink to="/category" class="nav-link" active-class="is-active">全部商品</RouterLink>
+        <RouterLink to="/cart" class="nav-link" active-class="is-active">
+          购物车
+          <span v-if="cartCount" class="count-badge" aria-label="购物车商品件数">{{ cartCount }}</span>
+        </RouterLink>
+        <RouterLink to="/orders" class="nav-link" active-class="is-active">订单</RouterLink>
+        <a href="/" class="nav-link nav-link-muted">产品知识库</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" ref="main" tabindex="-1" class="site-main">
+    <RouterView />
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-shell">
+      <div>
+        <p class="footer-brand">TCL 家电商城 · 演示站</p>
+        <p class="footer-copy">
+          商品参数与出处来自产品知识库；价格、库存、门店与促销为演示数据。
+          参数查不到时如实标注，不用推测值补位。
+        </p>
+      </div>
+      <nav class="footer-links" aria-label="页脚导航">
+        <RouterLink to="/category">全部商品</RouterLink>
+        <RouterLink to="/cart">购物车</RouterLink>
+        <RouterLink to="/orders">订单</RouterLink>
+        <a href="/">产品知识库</a>
+      </nav>
+    </div>
+  </footer>
+</template>

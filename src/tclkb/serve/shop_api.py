@@ -9,11 +9,20 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+import re
+from pathlib import Path
 
-from ..shop import store
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from ..shop import guide, knowledge, store
 
 router = APIRouter(prefix="/api/shop", tags=["shop"])
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+MEDIA_DIR = PROJECT_ROOT / "data" / "shop" / "images"
+MEDIA_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}\.(?:png|jpg)$")
 
 
 @router.get("/categories")
@@ -45,3 +54,38 @@ def product_api(product_id: int) -> dict:
 @router.get("/stats")
 def stats_api() -> dict:
     return {**store.stats(), "notice": store.DEMO_NOTICE}
+
+
+class GuideIn(BaseModel):
+    message: str = Field(..., min_length=1, max_length=500)
+    limit: int = Field(3, ge=1, le=6)
+
+
+class KnowledgeIn(BaseModel):
+    query: str = Field(..., min_length=1, max_length=500)
+    category_id: str = Field("", max_length=60)
+    top_k: int = Field(3, ge=1, le=8)
+
+
+@router.post("/guide")
+def guide_api(body: GuideIn) -> dict:
+    return guide.guide(body.message, limit=body.limit)
+
+
+@router.post("/knowledge")
+def knowledge_api(body: KnowledgeIn) -> dict:
+    sources = knowledge.search_docs(body.query, body.category_id, body.top_k)
+    return {"query": body.query, "sources": sources, "total": len(sources),
+            "notice": "原文检索，未做生成式改写"}
+
+
+@router.get("/media/{name}")
+def media_api(name: str) -> FileResponse:
+    """只读商品图。文件名白名单，禁止路径穿越；图片由脚本落到 data/ 下。"""
+    if not MEDIA_NAME_RE.fullmatch(name):
+        raise HTTPException(404, "未找到这张商品图")
+    path = (MEDIA_DIR / name).resolve()
+    if not path.is_file() or not path.is_relative_to(MEDIA_DIR.resolve()):
+        raise HTTPException(404, "未找到这张商品图")
+    media = "image/png" if path.suffix == ".png" else "image/jpeg"
+    return FileResponse(path, media_type=media)
