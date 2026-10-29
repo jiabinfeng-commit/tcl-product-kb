@@ -52,7 +52,8 @@ export const shopApi = {
   products: (params) => request('/products', params),
   product: (productId) => request(`/products/${productId}`),
   stats: () => request('/stats'),
-  guide: (message, limit = 3) => post('/guide', { message, limit }),
+  guide: (message, limit = 3, extractor = 'rule') =>
+    post('/guide', { message, limit, extractor }),
   knowledge: (query, categoryId = '', topK = 3) =>
     post('/knowledge', { query, category_id: categoryId, top_k: topK }),
 }

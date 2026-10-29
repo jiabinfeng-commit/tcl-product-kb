@@ -1,0 +1,5 @@
+# Optional MCP adapter (P3-B3). The HTTP guide path does not import it.
+# Install base requirements.txt first, then:
+#   /Users/fengjiabin/.workbuddy/binaries/python/envs/tclkb/bin/python3 -m pip install -r requirements-mcp.txt
+# 2.3 renamed FastMCP to MCPServer; this pin is what scripts/shop_check_mcp.py verifies.
+mcp==2.3.0

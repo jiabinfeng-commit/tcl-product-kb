@@ -1500,6 +1500,61 @@ code {
   font-size: 12px;
 }
 
+.guide-form-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.extractor-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.extractor-toggle button {
+  padding: 3px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.extractor-toggle button.is-active {
+  background: var(--white);
+  color: var(--blue);
+  font-weight: 700;
+  box-shadow: 0 1px 3px rgba(26, 53, 83, 0.12);
+}
+
+.extractor-toggle button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.mode-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mode-chip.is-llm {
+  background: #eaf7ef;
+  color: #1a7f45;
+}
+
+.mode-chip.is-fallback {
+  background: #fff4e5;
+  color: #a35b00;
+}
+
 .example-row {
   display: flex;
   flex-wrap: wrap;
@@ -1742,6 +1797,82 @@ code {
 .guide-evidence-note {
   color: var(--muted);
   font-size: 12px;
+}
+
+/* 本次依据：工具调用轨迹，默认收起，展开不打断阅读 */
+.trace-panel {
+  margin-top: 28px;
+  padding: 14px 18px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.trace-panel summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.trace-panel summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+
+.trace-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+
+.trace-list li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 13px;
+}
+
+.trace-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--soft-blue);
+  color: var(--blue-dark);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.trace-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trace-head code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--white);
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.trace-ms {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-line {
+  color: var(--muted);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 720px) {

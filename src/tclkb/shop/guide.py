@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 
 from . import knowledge, store
@@ -251,7 +252,7 @@ NUMERIC_KEYS = {
 }
 
 
-def _meaningful(param: dict | None) -> bool:
+def meaningful(param: dict | None) -> bool:
     if not param:
         return False
     value = str(param.get("value") or "").strip()
@@ -267,7 +268,7 @@ def _param(detail: dict, keys: tuple[str, ...]) -> dict | None:
     by_key = {p["key"]: p for p in params}
     for key in keys:
         param = by_key.get(key)
-        if _meaningful(param):
+        if meaningful(param):
             return param
     return None
 
@@ -377,7 +378,7 @@ def _match_energy(detail: dict, level: str | None) -> dict:
     if not level:
         return {"status": "none", "fact": None}
     param = _param(detail, ("energy_level",))
-    if not _meaningful(param):
+    if not meaningful(param):
         return {"status": "unknown", "fact": None}
     value = str(param.get("value") or "")
     if level not in value:
@@ -434,7 +435,7 @@ def _candidate(detail: dict, matched: list[dict], slots: list[Slot],
     by_key = {p["key"]: p for p in params}
     for key in CATEGORY_PRIORITY.get(sku["category_id"], ()):
         param = by_key.get(key)
-        if _meaningful(param) and key not in used:
+        if meaningful(param) and key not in used:
             facts.append(_param_fact(param))
             used.add(key)
         if len(facts) >= len(matched) + 2:
@@ -524,57 +525,18 @@ def _relaxations(constraints: Constraints, total_in_category: int) -> list[str]:
     return tips
 
 
-# ------------------------------------------------------------
-# ④ 主流程
-# ------------------------------------------------------------
+def relaxations_for(constraints: Constraints, total_in_category: int) -> list[str]:
+    """放宽建议对工具层同样公开：候选为空时给调用方可直接展示的建议。"""
+    return _relaxations(constraints, total_in_category)
 
-def guide(message: str, limit: int = 3) -> dict:
-    message = (message or "").strip()
-    if not message:
-        return {
-            "mode": "recommend",
-            "message": message, "constraints": None, "candidates": [], "refused": True,
-            "reply": "请先说说你想看什么：品类、预算，或者使用场景都可以。",
-            "next_question": "你想看哪类家电？",
-            "relaxations": [], "notice": store.DEMO_NOTICE,
-        }
 
-    constraints = parse_constraints(message)
-    if any(marker in message for marker in KNOWLEDGE_QUERY_MARKERS):
-        result = knowledge.answer_from_docs(message, constraints.category or "")
-        return {
-            "mode": "knowledge",
-            "message": message,
-            "constraints": constraints.to_dict(),
-            "candidates": [],
-            "sources": result["sources"],
-            "refused": result["refused"],
-            "reply": result["reply"],
-            "next_question": "" if not result["refused"] else "可以补充具体型号或故障现象再问。",
-            "relaxations": [],
-            "notice": "原文检索，未做生成式改写",
-        }
-    if constraints.ambiguous_categories:
-        return {
-            "mode": "recommend",
-            "message": message, "constraints": constraints.to_dict(), "candidates": [],
-            "refused": True,
-            "reply": f"你提到了多个品类：{'、'.join(constraints.ambiguous_categories)}。"
-                     "一次先看一个品类，推荐会更准确。",
-            "next_question": "这次先看哪一个品类？",
-            "relaxations": [], "notice": store.DEMO_NOTICE,
-        }
-    if not constraints.category:
-        return {
-            "mode": "recommend",
-            "message": message, "constraints": constraints.to_dict(), "candidates": [],
-            "refused": True,
-            "reply": "我还没判断出你想看哪类家电。可以告诉我「电视 / 冰箱 / 空调 / 洗衣机 / 显示器」。",
-            "next_question": "你想看哪类家电？",
-            "relaxations": [], "notice": store.DEMO_NOTICE,
-        }
+def select_candidates(constraints: Constraints, limit: int = 3) -> dict:
+    """按约束筛选并装配候选。
 
-    # 品类全量用于拒答说明；筛选用的是叠加预算/库存后的结果。
+    自然语言导购和工具层（toolkit）共用这一份实现：
+    先 SQL 过滤品类/预算/库存，再逐商品核对槽位与能效，
+    参数缺失只标 unknown，不因为「查不到」就判不支持。
+    """
     total_in_category = store.list_products(category=constraints.category, limit=1)["total"]
     listed = store.list_products(
         category=constraints.category,
@@ -598,7 +560,109 @@ def guide(message: str, limit: int = 3) -> dict:
                                      energy_unknown=energy["status"] == "unknown"))
 
     candidates.sort(key=lambda item: _score(item, constraints), reverse=True)
-    candidates = candidates[:max(1, min(limit, 6))]
+    return {
+        "candidates": candidates[:max(1, min(limit, 6))],
+        "total_in_category": total_in_category,
+    }
+
+
+# ------------------------------------------------------------
+# ④ 主流程
+# ------------------------------------------------------------
+
+def _trace(tool: str, args: dict, result: dict, started: float) -> list[dict]:
+    return [{
+        "step": 1, "tool": tool,
+        "args": args, "result": result,
+        "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
+    }]
+
+
+def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
+    """extractor 取值：rule（默认，确定性）/ llm（模型抽取，失败回退规则）/
+    replay（只供测试回放录制结果，不联网）。"""
+    if extractor not in {"rule", "llm", "replay"}:
+        raise ValueError(f"未知抽取方式：{extractor}")
+    message = (message or "").strip()
+    if not message:
+        return {
+            "mode": "recommend",
+            "message": message, "constraints": None, "candidates": [], "refused": True,
+            "reply": "请先说说你想看什么：品类、预算，或者使用场景都可以。",
+            "next_question": "你想看哪类家电？",
+            "relaxations": [], "trace": [], "notice": store.DEMO_NOTICE,
+            "extractor": {"source": "rule", "mode": "rule",
+                          "fallback": False, "reason": ""},
+        }
+
+    if extractor == "rule":
+        constraints = parse_constraints(message)
+        extractor_meta = {"source": "rule", "mode": "rule",
+                          "fallback": False, "reason": ""}
+    else:
+        # 延迟导入：extractor 依赖 guide 的 Constraints，避免模块级循环引用。
+        from . import extractor as extractor_module
+        if extractor == "replay":
+            constraints, extractor_meta = extractor_module.extract_constraints(
+                message, mode="replay")
+        else:
+            constraints, extractor_meta = extractor_module.extract_or_fallback(message)
+    if any(marker in message for marker in KNOWLEDGE_QUERY_MARKERS):
+        started = time.perf_counter()
+        result = knowledge.answer_from_docs(message, constraints.category or "")
+        trace = _trace("search_docs",
+                       {"query": message, "category_id": constraints.category or "", "top_k": 3},
+                       {"sources": len(result["sources"])}, started)
+        return {
+            "mode": "knowledge",
+            "message": message,
+            "constraints": constraints.to_dict(),
+            "candidates": [],
+            "sources": result["sources"],
+            "refused": result["refused"],
+            "reply": result["reply"],
+            "next_question": "" if not result["refused"] else "可以补充具体型号或故障现象再问。",
+            "relaxations": [],
+            "trace": trace,
+            "extractor": extractor_meta,
+            "notice": "原文检索，未做生成式改写",
+        }
+    if constraints.ambiguous_categories:
+        return {
+            "mode": "recommend",
+            "message": message, "constraints": constraints.to_dict(), "candidates": [],
+            "refused": True,
+            "reply": f"你提到了多个品类：{'、'.join(constraints.ambiguous_categories)}。"
+                     "一次先看一个品类，推荐会更准确。",
+            "next_question": "这次先看哪一个品类？",
+            "relaxations": [], "trace": [], "extractor": extractor_meta,
+            "notice": store.DEMO_NOTICE,
+        }
+    if not constraints.category:
+        return {
+            "mode": "recommend",
+            "message": message, "constraints": constraints.to_dict(), "candidates": [],
+            "refused": True,
+            "reply": "我还没判断出你想看哪类家电。可以告诉我「电视 / 冰箱 / 空调 / 洗衣机 / 显示器」。",
+            "next_question": "你想看哪类家电？",
+            "relaxations": [], "trace": [], "extractor": extractor_meta,
+            "notice": store.DEMO_NOTICE,
+        }
+
+    started = time.perf_counter()
+    selection = select_candidates(constraints, limit)
+    candidates = selection["candidates"]
+    total_in_category = selection["total_in_category"]
+    trace = _trace("search_products", {
+        "category_id": constraints.category,
+        "budget_min": constraints.budget_min,
+        "budget_max": constraints.budget_max,
+        "in_stock": constraints.in_stock,
+        "slots": [slot.to_dict() for slot in constraints.slots],
+        "energy_level": constraints.energy_level,
+        "limit": limit,
+    }, {"candidates": len(candidates), "total_in_category": total_in_category,
+        "refused": not candidates}, started)
 
     if not candidates:
         reply = (f"在当前离线商城（{constraints.category_name}，共 {total_in_category} 个在售型号）里，"
@@ -609,6 +673,8 @@ def guide(message: str, limit: int = 3) -> dict:
             "refused": True, "reply": reply,
             "next_question": "要放宽哪个条件再试一次？",
             "relaxations": _relaxations(constraints, total_in_category),
+            "trace": trace,
+            "extractor": extractor_meta,
             "notice": store.DEMO_NOTICE,
         }
 
@@ -627,5 +693,7 @@ def guide(message: str, limit: int = 3) -> dict:
         "reply": reply,
         "next_question": next_question,
         "relaxations": [],
+        "trace": trace,
+        "extractor": extractor_meta,
         "notice": store.DEMO_NOTICE,
     }

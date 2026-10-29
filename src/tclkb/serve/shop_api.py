@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..shop import guide, knowledge, store
+from ..shop import guide, knowledge, store, toolkit
 
 router = APIRouter(prefix="/api/shop", tags=["shop"])
 
@@ -59,6 +60,7 @@ def stats_api() -> dict:
 class GuideIn(BaseModel):
     message: str = Field(..., min_length=1, max_length=500)
     limit: int = Field(3, ge=1, le=6)
+    extractor: Literal["rule", "llm"] = "rule"
 
 
 class KnowledgeIn(BaseModel):
@@ -67,9 +69,13 @@ class KnowledgeIn(BaseModel):
     top_k: int = Field(3, ge=1, le=8)
 
 
+class CompareIn(BaseModel):
+    product_ids: list[int] = Field(..., min_length=2, max_length=4)
+
+
 @router.post("/guide")
 def guide_api(body: GuideIn) -> dict:
-    return guide.guide(body.message, limit=body.limit)
+    return guide.guide(body.message, limit=body.limit, extractor=body.extractor)
 
 
 @router.post("/knowledge")
@@ -77,6 +83,12 @@ def knowledge_api(body: KnowledgeIn) -> dict:
     sources = knowledge.search_docs(body.query, body.category_id, body.top_k)
     return {"query": body.query, "sources": sources, "total": len(sources),
             "notice": "原文检索，未做生成式改写"}
+
+
+@router.post("/compare")
+def compare_api(body: CompareIn) -> dict:
+    """同品类型号对比；工具层实现，与后续 MCP 暴露的是同一个函数。"""
+    return toolkit.run_tool("compare_products", {"product_ids": body.product_ids})
 
 
 @router.get("/media/{name}")

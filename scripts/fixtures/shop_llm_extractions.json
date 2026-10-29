@@ -1,0 +1,226 @@
+{
+  "recorded_at": "2026-10-29",
+  "model": "glm-5",
+  "notes": "scripts/shop_llm_record.py 录制；草稿仍需本地 Pydantic 校验",
+  "items": {
+    "7000左右75寸电视": {
+      "category": "tv",
+      "budget_min": null,
+      "budget_max": 7700.0,
+      "slots": [
+        {
+          "kind": "screen_size_in",
+          "value": 75.0
+        }
+      ],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "5000左右75寸电视": {
+      "category": "tv",
+      "budget_min": null,
+      "budget_max": 5500.0,
+      "slots": [
+        {
+          "kind": "screen_size_in",
+          "value": 75.0
+        }
+      ],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "预算3000到5000的电视": {
+      "category": "tv",
+      "budget_min": 3000.0,
+      "budget_max": 5000.0,
+      "slots": [],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "300升左右的冰箱": {
+      "category": "refrigerator",
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [
+        {
+          "kind": "volume_l",
+          "value": 300.0
+        }
+      ],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "3匹空调，一级能效": {
+      "category": "air_conditioner",
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [
+        {
+          "kind": "cooling_w",
+          "value": 7200.0
+        }
+      ],
+      "energy_level": "一级",
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "10公斤洗烘一体机": {
+      "category": "washer",
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [
+        {
+          "kind": "wash_kg",
+          "value": 10.0
+        }
+      ],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "32寸显示器": {
+      "category": "monitor",
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [
+        {
+          "kind": "monitor_size_in",
+          "value": 32.0
+        }
+      ],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "27寸显示器": {
+      "category": "monitor",
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [
+        {
+          "kind": "monitor_size_in",
+          "value": 27.0
+        }
+      ],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "我想看个电视": {
+      "category": "tv",
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "冰箱和洗衣机哪个好": {
+      "category": null,
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": [
+        "refrigerator",
+        "washer"
+      ]
+    },
+    "我想买个礼物": {
+      "category": null,
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "99999元的电视": {
+      "category": "tv",
+      "budget_min": null,
+      "budget_max": 109998.9,
+      "slots": [],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "有货的冰箱，预算2000以内": {
+      "category": "refrigerator",
+      "budget_min": null,
+      "budget_max": 2000.0,
+      "slots": [],
+      "energy_level": null,
+      "in_stock": true,
+      "ambiguous_categories": []
+    },
+    "75寸电视，预算5000": {
+      "category": "tv",
+      "budget_min": null,
+      "budget_max": 5000.0,
+      "slots": [
+        {
+          "kind": "screen_size_in",
+          "value": 75.0
+        }
+      ],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "1.5匹空调，预算3000以内": {
+      "category": "air_conditioner",
+      "budget_min": null,
+      "budget_max": 3000.0,
+      "slots": [
+        {
+          "kind": "cooling_w",
+          "value": 3500.0
+        }
+      ],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "空调故障代码 E5 怎么处理": {
+      "category": "air_conditioner",
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "洗衣机不脱水怎么办": {
+      "category": "washer",
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "冰箱说明书在哪里下载": {
+      "category": "refrigerator",
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    },
+    "如何清洗空调滤网": {
+      "category": "air_conditioner",
+      "budget_min": null,
+      "budget_max": null,
+      "slots": [],
+      "energy_level": null,
+      "in_stock": false,
+      "ambiguous_categories": []
+    }
+  }
+}

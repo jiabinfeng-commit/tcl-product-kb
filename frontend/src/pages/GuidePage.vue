@@ -8,6 +8,7 @@ const message = ref('')
 const result = ref(null)
 const loading = ref(false)
 const error = ref('')
+const extractorMode = ref('rule')
 const addedId = ref(null)
 let addedTimer = null
 
@@ -45,13 +46,54 @@ async function submit() {
   loading.value = true
   error.value = ''
   try {
-    result.value = await shopApi.guide(text, 3)
+    result.value = await shopApi.guide(text, 3, extractorMode.value)
   } catch (err) {
     error.value = err.message
     result.value = null
   } finally {
     loading.value = false
   }
+}
+
+const toolLabels = {
+  search_products: '筛选在售商品',
+  search_docs: '检索说明书原文',
+  compare_products: '型号逐项对比',
+}
+
+const categoryLabels = {
+  tv: '电视',
+  refrigerator: '冰箱',
+  air_conditioner: '空调',
+  washer: '洗衣机',
+  monitor: '显示器',
+}
+
+function traceArgs(args) {
+  if (!args) return '—'
+  if (args.query) {
+    const category = categoryLabels[args.category_id] || args.category_id
+    return `“${args.query}”${category ? ` · ${category}` : ''}`
+  }
+  const parts = []
+  if (args.category_id) parts.push(categoryLabels[args.category_id] || args.category_id)
+  if (args.budget_min != null) parts.push(`预算 ≥ ¥${args.budget_min}`)
+  if (args.budget_max != null) parts.push(`预算 ≤ ¥${args.budget_max}`)
+  for (const slot of args.slots || []) {
+    parts.push(`${slot.label || slot.kind} ${slot.value}`)
+  }
+  if (args.energy_level) parts.push(`${args.energy_level}能效`)
+  if (args.in_stock) parts.push('只看有货')
+  return parts.join(' · ') || '全部在售'
+}
+
+function traceResult(entry) {
+  const result = entry.result || {}
+  if (result.candidates != null) {
+    return `候选 ${result.candidates} 个；品类在售 ${result.total_in_category} 个`
+  }
+  if (result.sources != null) return `原文 ${result.sources} 段`
+  return '—'
 }
 
 function useExample(text) {
@@ -94,7 +136,26 @@ function add(candidate) {
         @keydown.enter.exact.prevent="submit"
       ></textarea>
       <div class="guide-form-foot">
-        <span class="guide-hint">Enter 发送 · Shift+Enter 换行</span>
+        <div class="guide-form-options">
+          <span class="guide-hint">Enter 发送 · Shift+Enter 换行</span>
+          <div class="extractor-toggle" role="group" aria-label="需求理解方式">
+            <button
+              type="button"
+              :class="{ 'is-active': extractorMode === 'rule' }"
+              :aria-pressed="extractorMode === 'rule'"
+              @click="extractorMode = 'rule'"
+            >规则</button>
+            <button
+              type="button"
+              :class="{ 'is-active': extractorMode === 'llm' }"
+              :aria-pressed="extractorMode === 'llm'"
+              @click="extractorMode = 'llm'"
+            >模型</button>
+          </div>
+          <span class="guide-hint">
+            {{ extractorMode === 'llm' ? '模型只解析需求，参数与价格仍来自数据库' : '规则抽取，不调用模型' }}
+          </span>
+        </div>
         <button type="submit" class="btn" :disabled="loading || !message.trim()">
           {{ loading ? '正在筛选…' : '开始导购' }}
         </button>
@@ -120,9 +181,21 @@ function add(candidate) {
     <template v-else-if="result">
       <section class="guide-answer" aria-live="polite">
         <div class="guide-answer-head">
-          <span class="mode-chip">
-            {{ result.mode === 'knowledge' ? '资料检索' : result.refused ? '无候选' : '选型结果' }}
-          </span>
+          <div class="mode-chips">
+            <span class="mode-chip">
+              {{ result.mode === 'knowledge' ? '资料检索' : result.refused ? '无候选' : '选型结果' }}
+            </span>
+            <span
+              v-if="result.extractor?.source === 'llm'"
+              class="mode-chip is-llm"
+              title="模型只负责把需求解析成结构化条件"
+            >模型理解</span>
+            <span
+              v-else-if="result.extractor?.fallback"
+              class="mode-chip is-fallback"
+              :title="result.extractor.reason"
+            >模型失败 · 已回退规则</span>
+          </div>
           <span v-if="result.constraints" class="guide-answer-meta">
             已识别 {{ constraintChips.length }} 个条件
           </span>
@@ -236,6 +309,24 @@ function add(candidate) {
           </div>
         </article>
       </section>
+
+      <details v-if="result.trace?.length" class="trace-panel">
+        <summary>本次依据：{{ result.trace.length }} 次工具调用</summary>
+        <ol class="trace-list">
+          <li v-for="entry in result.trace" :key="entry.step">
+            <span class="trace-step" aria-hidden="true">{{ entry.step }}</span>
+            <div>
+              <p class="trace-head">
+                <code>{{ entry.tool }}</code>
+                <span>{{ toolLabels[entry.tool] || entry.tool }}</span>
+                <span class="trace-ms">{{ entry.elapsed_ms }} ms</span>
+              </p>
+              <p class="trace-line">入参：{{ traceArgs(entry.args) }}</p>
+              <p class="trace-line">结果：{{ traceResult(entry) }}</p>
+            </div>
+          </li>
+        </ol>
+      </details>
 
       <p class="fine-print">
         价格、库存与促销为演示数据；参数来自产品资料并保留页码出处。
