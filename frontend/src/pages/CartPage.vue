@@ -1,4 +1,6 @@
 <script setup>
+// 购物车页：展示本地购物车、改数量/删除、演示结算。
+// cart/cartCount/cartSubtotal 都是 demoStore 里的响应式状态，改动自动落 localStorage。
 import { RouterLink, useRouter } from 'vue-router'
 import { formatPrice } from '../api'
 import { cart, cartCount, cartSubtotal, checkoutDemo, removeFromCart, setQuantity } from '../demoStore'
@@ -7,6 +9,7 @@ import QuantityInput from '../components/QuantityInput.vue'
 
 const router = useRouter()
 
+/** 演示结算：生成一条本地订单并跳到订单页；购物车为空时不动。 */
 function checkout() {
   if (checkoutDemo()) router.push('/orders')
 }

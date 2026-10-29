@@ -9,6 +9,10 @@
 传输：stdio（本地子进程），不监听端口、不写库、不暴露任意 SQL。
 启动：
     PYTHONPATH=src python3 scripts/shop_mcp_server.py
+
+四个工具的参数和返回结构与 ``toolkit`` 完全一致：这里的函数只负责把
+MCP 入参整理成 dict，再交给 ``toolkit.run_tool``，不写任何业务逻辑，
+避免出现「MCP 一套、HTTP 另一套」的漂移。
 """
 
 from __future__ import annotations
@@ -28,10 +32,16 @@ def _run(name: str, payload: dict) -> dict:
 
     MCPServer 会把未预期的异常吞成「Error executing tool xxx」，
     模型拿不到原因；预期内的校验失败要显式抛 ToolError。
+
+    两类异常分别处理：
+        · ValidationError → 拼出「字段路径: 原因」的清单，告诉模型哪里填错、怎么改；
+        · KeyError        → 工具名不存在。
+    其余异常不拦截，交给 MCP 框架按未知错误处理。
     """
     try:
         return toolkit.run_tool(name, payload)
     except ValidationError as exc:
+        # loc 是字段路径元组，拼成 a.b.c 便于模型定位
         details = "; ".join(
             f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}"
             for err in exc.errors()
@@ -40,6 +50,9 @@ def _run(name: str, payload: dict) -> dict:
     except KeyError as exc:
         raise ToolError(f"未知工具：{exc}") from exc
 
+# MCP 服务声明：
+#   instructions 会作为整体说明发给客户端，强调「演示数据」和
+#   「暂未收录不代表不支持」，避免模型自行补值。
 server = MCPServer(
     name="tcl-shop",
     title="TCL 商城知识库",
@@ -67,6 +80,11 @@ def search_products(
     energy_level: Literal["一级", "二级", "三级"] | None = None,
     limit: int = 3,
 ) -> dict:
+    """结构化筛选工具：把 MCP 入参收拢成 toolkit 的 payload 再执行。
+
+    可选参数只在有值时才放进 payload，保持与 HTTP/MCP 两端的语义一致；
+    slots 是 SlotIn 模型，需要 model_dump() 转成普通 dict。
+    """
     payload: dict = {
         "category_id": category_id,
         "in_stock": in_stock,
@@ -88,6 +106,7 @@ def search_products(
     description="读取单个商品的演示价、库存、促销与全部参数（含文档页码和链接）。",
 )
 def get_product(product_id: int) -> dict:
+    """单商品详情：价格/库存/促销 + 全部参数及出处；不存在返回 found=False。"""
     return _run("get_product", {"product_id": product_id})
 
 
@@ -98,6 +117,7 @@ def get_product(product_id: int) -> dict:
     ),
 )
 def compare_products(product_ids: list[int]) -> dict:
+    """同品类 2–4 个型号逐项对比；跨品类或商品不存在时结构化拒绝。"""
     return _run("compare_products", {"product_ids": product_ids})
 
 
@@ -106,6 +126,7 @@ def compare_products(product_ids: list[int]) -> dict:
     description="在产品说明书里检索故障、操作、保养等原文，返回片段、文档名、页码与链接。",
 )
 def search_docs(query: str, category_id: str = "", top_k: int = 3) -> dict:
+    """说明书原文检索：返回片段 + 文档名 + 页码 + 链接，不做生成式改写。"""
     return _run("search_docs", {
         "query": query,
         "category_id": category_id,
@@ -114,6 +135,7 @@ def search_docs(query: str, category_id: str = "", top_k: int = 3) -> dict:
 
 
 def main() -> None:
+    """以 stdio 传输启动 MCP 服务，由客户端（Claude Desktop/Code）拉起的子进程。"""
     server.run(transport="stdio")
 
 

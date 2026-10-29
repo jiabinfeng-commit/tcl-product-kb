@@ -1,7 +1,15 @@
 """商业数据访问层：建表、只读商品查询、促销与库存。
 
-只做 SELECT（``apply_ddl`` 除外）：P1 不开放购物车/下单写接口，
-写入统一走 ``seed.py``，避免只读商城 API 意外改写商业数据。
+职责边界：
+    · 对上层（guide / toolkit / shop_api）提供统一的商品、库存、促销读取接口；
+    · 只做 SELECT（``apply_ddl`` 除外）：P1 不开放购物车/下单写接口，
+      写入统一走 ``seed.py``，避免只读商城 API 意外改写商业数据；
+    · 返回的 dict 形状就是 HTTP/工具层的契约，改动要同步检查前端和回归。
+
+数据口径：
+    · 价格来自 ``shop_sku.sale_price`` / ``list_price``，全部是演示价；
+    · 库存由 ``shop_inventory`` 按 SKU 汇总，再算是否 in_stock；
+    · 促销只返回当前时间窗内的记录；is_mock 字段原样透出，方便前端标注。
 """
 
 from __future__ import annotations
@@ -13,17 +21,24 @@ from ..storage import pg
 
 SHOP_DDL_PATH = Path(__file__).resolve().parents[1] / "storage" / "ddl_shop.sql"
 
+# P1 引入的 14 张商业表。apply_ddl 用它做完整性检查：
+# 少一张就报错，避免「代码以为表在、运行时才发现」。
 SHOP_TABLES = [
     "shop_sku", "shop_inventory", "shop_promotion", "shop_cart", "shop_cart_item",
     "shop_order", "shop_order_item", "shop_store", "shop_lead",
     "crm_profile", "crm_device", "svc_order", "conv_session", "conv_message",
 ]
 
+# 所有对外返回都带这句话，提醒调用方价格/库存/促销是演示数据。
 DEMO_NOTICE = "价格、库存与促销为演示数据（is_mock=true），不代表真实经营信息"
 
 
 def apply_ddl(verbose: bool = True) -> list[str]:
-    """执行电商域 DDL（幂等）。返回实际存在的 shop/crm/conv 表名。"""
+    """执行电商域 DDL（幂等），并核对 14 张表是否齐全。
+
+    返回实际存在的表名列表；缺表直接抛 RuntimeError，不带着半套表继续跑。
+    verbose=True 时打印一行完成提示（脚本初始化用）。
+    """
     sql = SHOP_DDL_PATH.read_text(encoding="utf-8")
     with pg.connect() as conn, conn.cursor() as cur:
         cur.execute(sql)
@@ -45,6 +60,11 @@ def apply_ddl(verbose: bool = True) -> list[str]:
 # 只读查询
 # ------------------------------------------------------------
 
+# 商品列表/详情共用的 SELECT。字段顺序与 _sku_dict 的解包顺序一一对应：
+#   s.*            SKU 基本信息与价格
+#   p.model*       型号（原样 + 归一化，搜索用）
+#   c.display_name 品类中文名
+#   inv.quantity   所有仓库库存之和；没有库存记录时按 0
 _LIST_SELECT = """
     SELECT s.id, s.product_id, s.sku_code, s.title, s.category_id, c.display_name,
            p.model, p.model_normalized, s.sale_price, s.list_price, s.currency,
@@ -61,6 +81,17 @@ _LIST_SELECT = """
 
 
 def _sku_dict(row) -> dict:
+    """把 _LIST_SELECT 的一行转成前端/工具层使用的 SKU dict。
+
+    返回结构：
+        sku_id / product_id / sku_code / title / model / model_normalized
+        category_id / category_name / image_url
+        price   {sale, list, currency, source, is_mock}
+        stock   {available, in_stock, region, is_mock}
+        detail_url  详情 API 路径
+
+    注意：available 是各仓库存之和；region 固定「全国」，因为列表页不做分仓展示。
+    """
     (sku_id, product_id, sku_code, title, category_id, category_name,
      model, normalized, sale_price, list_price, currency, price_source,
      price_is_mock, image_url, available, stock_is_mock) = row
@@ -93,6 +124,14 @@ def _sku_dict(row) -> dict:
 
 def _filters(category: str, q: str, min_price: float | None, max_price: float | None,
              in_stock: bool | None) -> tuple[list[str], list]:
+    """把查询参数拼成 SQL WHERE 片段和参数列表（全部用 %s 占位，防注入）。
+
+    规则：
+        · 永远只查 status='on_sale'；
+        · q 同时匹配型号、归一化型号、标题；ILIKE 的 % / _ 做转义；
+        · in_stock=True 只留库存 > 0，False 只留库存 = 0，None 不过滤；
+        · 返回 (clauses, args)，由调用方用 AND 拼接。
+    """
     clauses, args = ["s.status = 'on_sale'"], []
     if category:
         clauses.append("s.category_id = %s")
@@ -122,6 +161,12 @@ def _filters(category: str, q: str, min_price: float | None, max_price: float | 
 def list_products(category: str = "", q: str = "", min_price: float | None = None,
                   max_price: float | None = None, in_stock: bool | None = None,
                   limit: int = 24, offset: int = 0) -> dict:
+    """分页查询在售 SKU，返回 {products, total, limit, offset, notice}。
+
+    先查一次 count 拿 total（不受分页影响），再查当前页数据；
+    排序固定为「品类排序 → 归一化型号 → id」，保证同一查询结果稳定。
+    导购的 SQL 硬过滤也复用这里（limit=60 取候选池，limit=1 只取品类总量）。
+    """
     clauses, args = _filters(category, q, min_price, max_price, in_stock)
     where = " AND ".join(clauses)
     with pg.connect() as conn, conn.cursor() as cur:
@@ -145,7 +190,11 @@ def list_products(category: str = "", q: str = "", min_price: float | None = Non
 
 
 def categories() -> list[dict]:
-    """商城分类导航：只列有在售 SKU 的品类。"""
+    """商城分类导航：只列有在售 SKU 的品类。
+
+    每项返回 id / name / product_count / price_min / price_max；
+    价格区间用于分类页筛选器，仍属演示价口径。
+    """
     with pg.connect() as conn, conn.cursor() as cur:
         cur.execute("""
             SELECT c.id, c.display_name, count(s.id),
@@ -161,6 +210,18 @@ def categories() -> list[dict]:
 
 
 def product_detail(product_id: int) -> dict | None:
+    """读取单个在售商品的完整详情；不存在或已下架返回 None。
+
+    返回：
+        sku          _sku_dict 的 SKU 信息（含价格、库存汇总）
+        product      知识库的型号 + 参数 + 出处（catalog.product）
+        inventory    分仓库存明细
+        promotions   当前时间窗内、适用于该 SKU 或该品类的促销
+        notice       演示数据提醒
+
+    注意：参数与出处来自知识库（products/product_parameters），
+    商城表只负责价格、库存、促销，两套数据源的边界在这里汇合但不混用。
+    """
     with pg.connect() as conn, conn.cursor() as cur:
         cur.execute(f"{_LIST_SELECT} WHERE s.product_id = %s AND s.status = 'on_sale'",
                     (product_id,))
@@ -203,6 +264,10 @@ def product_detail(product_id: int) -> dict | None:
 
 
 def stats() -> dict:
+    """演示数据概览：SKU / 库存 / 促销 / 门店的数量与 mock 数量。
+
+    只用于首页或运维排查，不参与导购决策。
+    """
     with pg.connect() as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*), count(*) FILTER (WHERE is_mock), count(*) FILTER (WHERE status='on_sale') FROM shop_sku")
         skus, mock_skus, on_sale = cur.fetchone()

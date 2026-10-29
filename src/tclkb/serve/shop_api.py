@@ -23,11 +23,17 @@ router = APIRouter(prefix="/api/shop", tags=["shop"])
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MEDIA_DIR = PROJECT_ROOT / "data" / "shop" / "images"
+# 商品图文件名白名单：只允许字母/数字/下划线/短横线 + png/jpg，
+# 从源头上挡掉 ../ 之类的路径穿越。40 字符上限对应现有图片命名长度。
 MEDIA_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}\.(?:png|jpg)$")
 
 
 @router.get("/categories")
 def categories_api() -> dict:
+    """分类导航：只列有在售 SKU 的品类，附演示数据提醒。
+
+    返回 {categories: [{id, name, product_count, price_min, price_max}], notice}。
+    """
     return {"categories": store.categories(), "notice": store.DEMO_NOTICE}
 
 
@@ -39,6 +45,19 @@ def products_api(category: str = Query("", max_length=60),
                  in_stock: bool | None = Query(None),
                  limit: int = Query(24, ge=1, le=60),
                  offset: int = Query(0, ge=0, le=1000000)) -> dict:
+    """分页商品列表（只读）。
+
+    查询参数：
+        category   品类 id，空串不限
+        q          关键词：匹配型号/归一化型号/标题
+        min_price  售价下限（元）
+        max_price  售价上限（元）
+        in_stock   True 只看有货，False 只看缺货，None 不过滤
+        limit      每页条数，1–60
+        offset     偏移量，用于分页
+
+    返回 {products, total, limit, offset, notice}；价格区间反序直接 400。
+    """
     if min_price is not None and max_price is not None and min_price > max_price:
         raise HTTPException(400, "最低价不能高于最高价")
     return store.list_products(category, q, min_price, max_price, in_stock, limit, offset)
@@ -46,6 +65,10 @@ def products_api(category: str = Query("", max_length=60),
 
 @router.get("/products/{product_id}")
 def product_api(product_id: int) -> dict:
+    """商品详情：SKU（价格/库存）+ 知识库参数与出处 + 分仓库存 + 促销。
+
+    不存在或已下架返回 404，前端据此展示「没有找到这个商品」。
+    """
     found = store.product_detail(product_id)
     if found is None:
         raise HTTPException(404, "未找到这个在售商品")
@@ -54,32 +77,50 @@ def product_api(product_id: int) -> dict:
 
 @router.get("/stats")
 def stats_api() -> dict:
+    """演示数据概览（SKU/库存/促销/门店数量），仅用于排查与首页展示。"""
     return {**store.stats(), "notice": store.DEMO_NOTICE}
 
 
 class GuideIn(BaseModel):
+    """自然语言导购入参。
+
+    message    用户原话，1–500 字；
+    limit      返回候选数，1–6；
+    extractor  抽取器：rule（规则，默认）/ llm（模型优先、失败回退，见 P3-B2）。
+    """
+
     message: str = Field(..., min_length=1, max_length=500)
     limit: int = Field(3, ge=1, le=6)
     extractor: Literal["rule", "llm"] = "rule"
 
 
 class KnowledgeIn(BaseModel):
+    """知识库检索入参：query 问题、category_id 可选品类过滤、top_k 片段数。"""
+
     query: str = Field(..., min_length=1, max_length=500)
     category_id: str = Field("", max_length=60)
     top_k: int = Field(3, ge=1, le=8)
 
 
 class CompareIn(BaseModel):
+    """对比入参：2–4 个商品 id，少于 2 个无法比较、多于 4 个表格过宽。"""
+
     product_ids: list[int] = Field(..., min_length=2, max_length=4)
 
 
 @router.post("/guide")
 def guide_api(body: GuideIn) -> dict:
+    """自然语言导购：解析需求 → 选候选 → 装配证据 → 生成带出处的回复。
+
+    extractor=llm 时先走模型抽取，任何失败自动退回规则，响应里的
+    extractor 字段会标明实际来源，便于前端与评测核对。
+    """
     return guide.guide(body.message, limit=body.limit, extractor=body.extractor)
 
 
 @router.post("/knowledge")
 def knowledge_api(body: KnowledgeIn) -> dict:
+    """说明书原文检索：只返回片段与出处，零命中时 sources 为空、由前端提示换个说法。"""
     sources = knowledge.search_docs(body.query, body.category_id, body.top_k)
     return {"query": body.query, "sources": sources, "total": len(sources),
             "notice": "原文检索，未做生成式改写"}
@@ -94,6 +135,7 @@ def compare_api(body: CompareIn) -> dict:
 @router.get("/media/{name}")
 def media_api(name: str) -> FileResponse:
     """只读商品图。文件名白名单，禁止路径穿越；图片由脚本落到 data/ 下。"""
+    # 两层防护：先校验文件名格式，再确认解析后的路径确实落在 MEDIA_DIR 内
     if not MEDIA_NAME_RE.fullmatch(name):
         raise HTTPException(404, "未找到这张商品图")
     path = (MEDIA_DIR / name).resolve()

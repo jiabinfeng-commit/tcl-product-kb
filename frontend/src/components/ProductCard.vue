@@ -1,17 +1,20 @@
 <script setup>
+// 列表/首页共用的商品卡片。
+// 只接收一个 product 对象（store._sku_dict 的结构），不自己发请求。
 import { ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { formatPrice, mediaUrl } from '../api'
 import { addToCart } from '../demoStore'
 
 const props = defineProps({
-  product: { type: Object, required: true },
+  product: { type: Object, required: true }, // 单个 SKU：价格、库存、型号、图
 })
 
-const added = ref(false)
-const imageOk = ref(true)
-let timer = null
+const added = ref(false)  // 「已加入」按钮反馈
+const imageOk = ref(true) // 图片加载失败时回退到占位图
+let timer = null          // 反馈文案复位定时器
 
+/** 加入购物车（1 件）：缺货不可加；成功后按钮显示 1.6 秒「已加入」。 */
 function add() {
   if (!props.product.stock.in_stock) return
   addToCart(props.product, 1)

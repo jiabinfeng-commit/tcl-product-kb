@@ -2,10 +2,13 @@
 import { nextTick, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { cartCount } from './demoStore'
+import { knowledgeBaseUrl } from './api'
 
 const route = useRoute()
 const main = ref(null)
 
+// 路由切换后把焦点移回主区域，读屏用户不会停留在旧页面内容上。
+// preventScroll 避免焦点移动打断浏览器的滚动恢复。
 watch(
   () => route.fullPath,
   async () => {
@@ -39,7 +42,7 @@ watch(
           <span v-if="cartCount" class="count-badge" aria-label="购物车商品件数">{{ cartCount }}</span>
         </RouterLink>
         <RouterLink to="/orders" class="nav-link" active-class="is-active">订单</RouterLink>
-        <a href="/" class="nav-link nav-link-muted">产品知识库</a>
+        <a :href="knowledgeBaseUrl" class="nav-link nav-link-muted">产品知识库</a>
       </nav>
     </div>
   </header>
@@ -61,7 +64,7 @@ watch(
         <RouterLink to="/category">全部商品</RouterLink>
         <RouterLink to="/cart">购物车</RouterLink>
         <RouterLink to="/orders">订单</RouterLink>
-        <a href="/">产品知识库</a>
+        <a :href="knowledgeBaseUrl">产品知识库</a>
       </nav>
     </div>
   </footer>

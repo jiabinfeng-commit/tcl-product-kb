@@ -31,6 +31,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 FIXTURE_PATH = PROJECT_ROOT / "scripts" / "fixtures" / "shop_llm_extractions.json"
 
 SLOT_KINDS = ("screen_size_in", "monitor_size_in", "volume_l", "cooling_w", "wash_kg")
+
+# 槽位的合理物理范围 (最小值, 最大值)。模型偶尔会把「3 匹」直接当 cooling_w，
+# 超出范围就判草稿无效并回退规则，避免用荒谬参数去筛商品。
 SLOT_RANGES: dict[str, tuple[float, float]] = {
     "screen_size_in": (20, 120),
     "monitor_size_in": (15, 60),
@@ -38,12 +41,17 @@ SLOT_RANGES: dict[str, tuple[float, float]] = {
     "cooling_w": (1000, 25000),
     "wash_kg": (1, 30),
 }
+# 能效等级白名单：模型可能输出「一级能效」，校验后会去掉「能效」再比对
 ENERGY_LEVELS = ("一级", "二级", "三级")
-PI_TO_W = guide.PI_TO_W
+PI_TO_W = guide.PI_TO_W  # 匹→瓦换算表，与规则抽取共用一份
 
 
 class ExtractionError(RuntimeError):
-    """LLM 抽取失败；调用方负责回退规则。"""
+    """LLM 抽取失败；调用方负责回退规则。
+
+    覆盖：调用失败、返回不是 JSON、字段校验失败、品类越界。
+    统一成一种异常，``extract_or_fallback`` 只需捕获一次。
+    """
 
 
 # ------------------------------------------------------------
@@ -51,6 +59,14 @@ class ExtractionError(RuntimeError):
 # ------------------------------------------------------------
 
 class SlotDraft(BaseModel):
+    """模型输出里的单个槽位。
+
+    kind   槽位类型，只能是 SLOT_KINDS 里的值；
+    value  归一化后的数值（匹数应已换算成 W）。
+    """
+
+    # extra="forbid"：模型多输出未定义字段直接判非法，
+    # 防止「看起来解析成功、其实塞了奇怪字段」的情况悄悄过关。
     model_config = ConfigDict(extra="forbid")
     kind: Literal["screen_size_in", "monitor_size_in", "volume_l",
                   "cooling_w", "wash_kg"]
@@ -58,8 +74,20 @@ class SlotDraft(BaseModel):
 
 
 class ExtractionDraft(BaseModel):
+    """模型输出的一句话解析草稿，经校验后才允许转成 Constraints。
+
+    字段：
+        category               唯一品类 id；说不清或没提为 None
+        budget_min / max       预算区间（元），缺省 None
+        slots                  最多 3 个结构化槽位
+        energy_level           能效等级「一级/二级/三级」
+        in_stock               用户是否要求现货
+        ambiguous_categories   同时提到多个品类时列出它们；与 category 互斥
+    """
+
     model_config = ConfigDict(extra="forbid")
     category: str | None = None
+    # 上限 100 万：挡住模型把「1万」算成 1 亿这类数量级错误
     budget_min: float | None = Field(None, ge=0, le=1_000_000)
     budget_max: float | None = Field(None, ge=0, le=1_000_000)
     slots: list[SlotDraft] = Field(default_factory=list, max_length=3)
@@ -69,6 +97,14 @@ class ExtractionDraft(BaseModel):
 
     @model_validator(mode="after")
     def _shape(self) -> "ExtractionDraft":
+        """结构层面的合理性校验，全部不通过就抛 ValueError。
+
+        检查项：
+            ① 预算不能反序；
+            ② 同一槽位不能出现两次（否则筛选取哪个值不明确）；
+            ③ 槽位数值必须落在 SLOT_RANGES 内；
+            ④ 能效等级必须合法，并归一化掉多余的「能效」二字。
+        """
         if (self.budget_min is not None and self.budget_max is not None
                 and self.budget_min > self.budget_max):
             raise ValueError("budget_min 不能大于 budget_max")
@@ -83,20 +119,29 @@ class ExtractionDraft(BaseModel):
             level = self.energy_level.replace("能效", "").strip()
             if level not in ENERGY_LEVELS:
                 raise ValueError(f"能效等级不合法：{self.energy_level}")
-            self.energy_level = level
+            self.energy_level = level  # 就地归一化，下游只认「一级/二级/三级」
         return self
 
 
 @lru_cache(maxsize=1)
 def _categories() -> list[dict]:
+    """品类列表缓存：抽取过程中会反复用到，进程内只查一次库。"""
     return store.categories()
 
 
 def _category_map() -> dict[str, str]:
+    """品类 id → 中文名，用于校验合法性以及给 Constraints 填 category_name。"""
     return {category["id"]: category["name"] for category in _categories()}
 
 
 def _check_categories(draft: ExtractionDraft) -> None:
+    """品类白名单校验：模型可能编出不存在的品类 id。
+
+    规则：
+        · category 非空时必须在白名单内；
+        · ambiguous_categories 的每一项也必须在白名单内；
+        · 二者不能同时非空（要么确定，要么歧义）。
+    """
     allowed = set(_category_map())
     if draft.category is not None and draft.category not in allowed:
         raise ExtractionError(f"品类不在支持范围：{draft.category}")
@@ -111,6 +156,8 @@ def _check_categories(draft: ExtractionDraft) -> None:
 # Prompt
 # ------------------------------------------------------------
 
+# 系统提示词：只描述「怎么把中文翻成字段」，不提供任何商品事实。
+# 预算语义是这里最容易出错的部分，所以逐条列出边界情况（万、左右、区间、裸价格）。
 SYSTEM_PROMPT = """你是家电导购的需求解析器。只输出一个 JSON 对象，不要解释、不要 Markdown。
 
 可选品类 category_id：
@@ -151,6 +198,10 @@ tv=电视，refrigerator=冰箱，air_conditioner=空调，washer=洗衣机，mo
 # ------------------------------------------------------------
 
 def _strip_fence(text: str) -> str:
+    """去掉模型可能多包的 Markdown 代码围栏（```json ... ```）。
+
+    即使提示词要求只输出 JSON，模型仍常加围栏；这里做一次宽容处理。
+    """
     text = text.strip()
     text = re.sub(r"^```(?:json)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text)
@@ -158,6 +209,14 @@ def _strip_fence(text: str) -> str:
 
 
 def _parse_draft(raw: str) -> ExtractionDraft:
+    """把模型返回的原始文本解析成已校验的 ExtractionDraft。
+
+    步骤：
+        ① 去围栏后 json.loads，失败 → ExtractionError；
+        ② 顶层必须是对象（数组/字符串都算错）；
+        ③ Pydantic 校验字段与取值，失败只回传第一条错误，避免刷屏；
+        ④ 品类白名单校验。
+    """
     try:
         payload = json.loads(_strip_fence(raw))
     except json.JSONDecodeError as exc:
@@ -174,7 +233,11 @@ def _parse_draft(raw: str) -> ExtractionDraft:
 
 
 def live_draft(message: str) -> ExtractionDraft:
-    """真实调用模型；失败一律抛 ExtractionError，由上层回退。"""
+    """真实调用模型；失败一律抛 ExtractionError，由上层回退。
+
+    解析任务要稳定复现：temperature=0；500 tokens 足够输出一个 JSON；
+    45 秒超时避免一次慢请求把导购页面挂住。
+    """
     config = replace(llm.LLMConfig.from_settings(),
                      temperature=0.0, max_tokens=500, timeout=45)
     try:
@@ -185,6 +248,11 @@ def live_draft(message: str) -> ExtractionDraft:
 
 
 def replay_draft(message: str) -> ExtractionDraft:
+    """用录制好的 fixture 回放，回归测试不联网、不烧配额。
+
+    fixture 的 items 是 {问题原文: 模型返回的 JSON}；
+    回放同样走 _parse_draft，所以校验逻辑和真实调用完全一致。
+    """
     if not FIXTURE_PATH.is_file():
         raise ExtractionError("没有录制文件，先跑 scripts/shop_llm_record.py")
     payload = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
@@ -195,6 +263,12 @@ def replay_draft(message: str) -> ExtractionDraft:
 
 
 def to_constraints(message: str, draft: ExtractionDraft) -> guide.Constraints:
+    """把已校验的草稿转成导购流程统一使用的 Constraints。
+
+    · category_name 用中文名，供摘要展示；
+    · raw 填格式化数值，仅作展示用，筛选只看 kind/value；
+    · ambiguous_categories 转换时由 id 映射成中文名。
+    """
     names = _category_map()
     return guide.Constraints(
         message=message,
@@ -211,14 +285,29 @@ def to_constraints(message: str, draft: ExtractionDraft) -> guide.Constraints:
     )
 
 
-def extract_constraints(message: str, mode: Literal["llm", "replay"] = "llm") -> tuple[guide.Constraints, dict]:
+def extract_constraints(message: str,
+                        mode: Literal["llm", "replay"] = "llm"
+                        ) -> tuple[guide.Constraints, dict]:
+    """抽取约束并附带来源元信息。
+
+    meta 字段：
+        source    llm
+        mode      llm（真实调用）/ replay（回放 fixture）
+        fallback  固定 False —— 走到这里说明抽取成功
+        reason    空串
+    """
     draft = live_draft(message) if mode == "llm" else replay_draft(message)
     meta = {"source": "llm", "mode": mode, "fallback": False, "reason": ""}
     return to_constraints(message, draft), meta
 
 
 def extract_or_fallback(message: str) -> tuple[guide.Constraints, dict]:
-    """LLM 优先，失败回到规则；返回值带上来源，方便页面和评测核对。"""
+    """LLM 优先，失败回到规则；返回值带上来源，方便页面和评测核对。
+
+    任何异常（缺 key、超时、JSON 非法、越界）都回退到
+    ``guide.parse_constraints``，保证导购永远可用；
+    回退原因截断到 300 字，既够排查又不会把整段堆栈塞进响应。
+    """
     try:
         return extract_constraints(message, mode="llm")
     except Exception as exc:  # noqa: BLE001 - 任何失败都不该让导购不可用

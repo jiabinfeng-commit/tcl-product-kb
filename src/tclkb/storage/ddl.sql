@@ -252,3 +252,149 @@ WHERE p.category_id = 'tv'
 GROUP BY p.model_normalized, p.model, p.status;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_mv_tv_params ON mv_tv_params(model_normalized);
+
+-- ============================================================
+-- 表与字段注释 · 写入数据库元数据
+-- ------------------------------------------------------------
+-- 上面的 -- 注释只存在于本文件；COMMENT ON 才会写进 PostgreSQL
+-- 系统目录，psql \d+、BI 工具和后续接手的人都能直接看到。
+-- 全部语句幂等：重复执行只是覆盖为同样的文字。
+-- ============================================================
+
+-- 1. categories 品类字典
+COMMENT ON TABLE categories IS '品类字典：config/categories/*.yaml 为源，本表为同步副本';
+COMMENT ON COLUMN categories.id IS '品类主键，英文短名，如 tv / air_conditioner';
+COMMENT ON COLUMN categories.name IS '品类英文名，与配置文件和代码保持一致';
+COMMENT ON COLUMN categories.display_name IS '品类中文名，页面与导购回复展示用';
+COMMENT ON COLUMN categories.compare_group IS '对比分组：同组品类可复用参数对比逻辑；NULL 表示不参与';
+COMMENT ON COLUMN categories.sort_order IS '导航排序值，越小越靠前';
+COMMENT ON COLUMN categories.synced_at IS '最近一次从 YAML 同步的时间';
+
+-- 2. parameters 参数维度字典
+COMMENT ON TABLE parameters IS '参数维度字典：每个品类有哪些参数、类型与取值域，随 YAML 同步';
+COMMENT ON COLUMN parameters.id IS '自增主键';
+COMMENT ON COLUMN parameters.category_id IS '所属品类，外键指向 categories.id';
+COMMENT ON COLUMN parameters.key IS '参数稳定标识，品类内唯一，如 screen_size';
+COMMENT ON COLUMN parameters.name IS '参数中文展示名，如「屏幕尺寸」';
+COMMENT ON COLUMN parameters.value_type IS '值类型：number / integer / enum / boolean / text';
+COMMENT ON COLUMN parameters.unit IS '原始单位，如 英寸 / W / L';
+COMMENT ON COLUMN parameters.normalized_unit IS '归一化后的单位，用于跨来源比较';
+COMMENT ON COLUMN parameters.aliases IS '别名数组（JSONB），检索与抽取时反查用，如 ["尺寸","寸"]';
+COMMENT ON COLUMN parameters.allowed_values IS '枚举类参数的合法取值（JSONB 数组）';
+COMMENT ON COLUMN parameters.is_required IS '是否必备参数：缺失时商品页标注「暂未收录」';
+COMMENT ON COLUMN parameters.comparable IS '是否参与型号对比；FALSE 表示仅供展示';
+
+-- 3. documents 原始文档
+COMMENT ON TABLE documents IS '原始文档登记表：每份说明书 / 政策 / 网页一行，是抽取与索引的入口';
+COMMENT ON COLUMN documents.id IS '自增主键';
+COMMENT ON COLUMN documents.category_id IS '所属品类，可为空（通用文档）';
+COMMENT ON COLUMN documents.doc_type IS '文档类型：manual / policy / faq / other';
+COMMENT ON COLUMN documents.title IS '文档标题，展示与出处引用用';
+COMMENT ON COLUMN documents.source_path IS '本地文件路径（原始 PDF / HTML）';
+COMMENT ON COLUMN documents.source_url IS '原始在线地址，前端「打开原文」优先使用';
+COMMENT ON COLUMN documents.published_at IS '文档发布日期，可空';
+COMMENT ON COLUMN documents.checksum IS '内容校验和：未变化则跳过抽取流水线；唯一索引防止重复入库';
+COMMENT ON COLUMN documents.status IS '处理状态：raw / parsed / extracted / indexed / failed';
+COMMENT ON COLUMN documents.meta IS '扩展元信息（JSONB），如页数、抓取来源';
+COMMENT ON COLUMN documents.created_at IS '入库时间';
+COMMENT ON COLUMN documents.updated_at IS '最近更新时间';
+
+-- 4. products 产品
+COMMENT ON TABLE products IS '产品（型号）：知识库的核心实体，一个可查询的完整型号一行';
+COMMENT ON COLUMN products.id IS '自增主键，商城表通过 product_id 引用';
+COMMENT ON COLUMN products.category_id IS '所属品类，外键指向 categories.id';
+COMMENT ON COLUMN products.model IS '文档中的原始型号写法，保真展示用，如 85C11';
+COMMENT ON COLUMN products.model_normalized IS '归一化完整型号（尺寸+系列），参数查询的唯一键';
+COMMENT ON COLUMN products.series IS '系列名（已扣掉尺寸），如 C11；无尺寸概念的品类为 NULL';
+COMMENT ON COLUMN products.size_hint IS '型号中的尺寸片段，如 85；无尺寸概念时为空';
+COMMENT ON COLUMN products.brand IS '品牌，默认 TCL';
+COMMENT ON COLUMN products.status IS '销售状态：on_sale / discontinued / upcoming';
+COMMENT ON COLUMN products.release_date IS '上市日期，可空';
+COMMENT ON COLUMN products.extra IS '扩展属性（JSONB），放不适合建列的补充信息';
+COMMENT ON COLUMN products.created_at IS '入库时间';
+COMMENT ON COLUMN products.updated_at IS '最近更新时间';
+
+-- 5. product_aliases 型号别名
+COMMENT ON TABLE product_aliases IS '型号别名表：把文档里的各种写法映射回同一个产品';
+COMMENT ON COLUMN product_aliases.id IS '自增主键';
+COMMENT ON COLUMN product_aliases.product_id IS '所属产品，外键指向 products.id';
+COMMENT ON COLUMN product_aliases.alias IS '别名原始写法，如 "85C11 电视"';
+COMMENT ON COLUMN product_aliases.alias_normalized IS '别名归一化结果，用于大小写/符号无关的匹配';
+
+-- 6. product_parameters 产品参数值（EAV）
+COMMENT ON TABLE product_parameters IS '产品参数值（EAV 核心表）：一行一个产品的一个参数，带字段级溯源';
+COMMENT ON COLUMN product_parameters.id IS '自增主键';
+COMMENT ON COLUMN product_parameters.product_id IS '所属产品，外键指向 products.id';
+COMMENT ON COLUMN product_parameters.category_id IS '冗余的品类 id，避免 EAV 查询频繁 join products';
+COMMENT ON COLUMN product_parameters.parameter_key IS '参数标识，与 parameters.key 对应';
+COMMENT ON COLUMN product_parameters.value_raw IS '原文取值，保真展示与溯源用，如 "85英寸"';
+COMMENT ON COLUMN product_parameters.value_num IS '数值归一化结果，用于筛选、排序、比较';
+COMMENT ON COLUMN product_parameters.value_text IS '文本归一化结果，用于精确匹配枚举/文本参数';
+COMMENT ON COLUMN product_parameters.source_doc_id IS '出处文档，外键指向 documents.id';
+COMMENT ON COLUMN product_parameters.source_page IS '出处页码，前端展示「第 N 页」';
+COMMENT ON COLUMN product_parameters.source_bbox IS '原文坐标 [x1,y1,x2,y2]，用于回定位到 PDF 区域';
+COMMENT ON COLUMN product_parameters.source_excerpt IS '原文片段，供核对与展示';
+COMMENT ON COLUMN product_parameters.value_source IS '取值方式：table / ner / llm / rule / manual';
+COMMENT ON COLUMN product_parameters.confidence IS '抽取置信度，0–1；人工录入固定 1.0';
+COMMENT ON COLUMN product_parameters.created_at IS '写入时间';
+
+-- 7. chunks 文档知识块
+COMMENT ON TABLE chunks IS '文档知识块：检索的最小单位，原文与页码在这里，向量存 Milvus';
+COMMENT ON COLUMN chunks.id IS '自增主键';
+COMMENT ON COLUMN chunks.document_id IS '所属文档，外键指向 documents.id';
+COMMENT ON COLUMN chunks.seq IS '文档内顺序号，同一文档内唯一';
+COMMENT ON COLUMN chunks.section IS '所属章节标题（结构感知切块的结果）';
+COMMENT ON COLUMN chunks.page IS '起始页码，用于出处展示';
+COMMENT ON COLUMN chunks.text IS '知识块原文';
+COMMENT ON COLUMN chunks.token_count IS 'token 数，用于控制上下文长度';
+COMMENT ON COLUMN chunks.vector_id IS '对应 Milvus 中的向量主键';
+COMMENT ON COLUMN chunks.meta IS '扩展元信息（JSONB），如切块策略、标题层级';
+
+-- 8. fault_codes 故障码
+COMMENT ON TABLE fault_codes IS '故障码表：错误代码的含义、原因与处理步骤';
+COMMENT ON COLUMN fault_codes.id IS '自增主键';
+COMMENT ON COLUMN fault_codes.category_id IS '适用品类，外键指向 categories.id，可为空';
+COMMENT ON COLUMN fault_codes.code IS '故障代码，如 E1，与品类组合唯一';
+COMMENT ON COLUMN fault_codes.meaning IS '代码含义的简明说明';
+COMMENT ON COLUMN fault_codes.cause IS '可能原因';
+COMMENT ON COLUMN fault_codes.solution IS '处理步骤（JSONB 有序数组）';
+COMMENT ON COLUMN fault_codes.applies_to IS '适用的具体型号列表（JSONB 数组）';
+COMMENT ON COLUMN fault_codes.source_doc_id IS '出处文档，外键指向 documents.id';
+COMMENT ON COLUMN fault_codes.source_page IS '出处页码';
+
+-- 9. policies 售后政策
+COMMENT ON TABLE policies IS '售后政策：保修 / 退换 / 维修等条款，按生效时间管理';
+COMMENT ON COLUMN policies.id IS '自增主键';
+COMMENT ON COLUMN policies.category_id IS '适用品类，NULL 表示通用政策';
+COMMENT ON COLUMN policies.policy_type IS '政策类型：warranty / return / repair / other';
+COMMENT ON COLUMN policies.title IS '政策标题';
+COMMENT ON COLUMN policies.content IS '政策正文';
+COMMENT ON COLUMN policies.effective_from IS '生效开始日期';
+COMMENT ON COLUMN policies.effective_to IS '生效结束日期，NULL 表示长期有效';
+COMMENT ON COLUMN policies.source_doc_id IS '出处文档，外键指向 documents.id';
+COMMENT ON COLUMN policies.meta IS '扩展元信息（JSONB）';
+
+-- 10. feedbacks 反馈与评测
+COMMENT ON TABLE feedbacks IS '反馈与评测：用户评分 + 人工复核结论，用于回流改进';
+COMMENT ON COLUMN feedbacks.id IS '自增主键';
+COMMENT ON COLUMN feedbacks.query IS '用户原始问题';
+COMMENT ON COLUMN feedbacks.answer IS '系统当时的回答';
+COMMENT ON COLUMN feedbacks.intent IS '识别出的意图标签';
+COMMENT ON COLUMN feedbacks.rating IS '用户评分（1–5，可空）';
+COMMENT ON COLUMN feedbacks.is_wrong IS '是否被判定为错误答案';
+COMMENT ON COLUMN feedbacks.corrected IS '人工修正后的正确答案';
+COMMENT ON COLUMN feedbacks.reviewer IS '复核人标识';
+COMMENT ON COLUMN feedbacks.created_at IS '反馈时间';
+COMMENT ON COLUMN feedbacks.used_in_training IS '是否已被吸收进评测/训练集';
+
+-- 11. mv_tv_params 电视参数宽表
+COMMENT ON MATERIALIZED VIEW mv_tv_params IS '电视参数宽表：由 EAV 透视而来，查询快；流水线结束后刷新';
+COMMENT ON COLUMN mv_tv_params.model_normalized IS '归一化完整型号，唯一键';
+COMMENT ON COLUMN mv_tv_params.model IS '原始型号写法';
+COMMENT ON COLUMN mv_tv_params.status IS '销售状态';
+COMMENT ON COLUMN mv_tv_params.screen_size IS '屏幕尺寸（英寸）';
+COMMENT ON COLUMN mv_tv_params.resolution IS '分辨率，如 4K';
+COMMENT ON COLUMN mv_tv_params.panel_type IS '面板类型，如 QD-Mini LED';
+COMMENT ON COLUMN mv_tv_params.refresh_rate IS '刷新率（Hz）';
+COMMENT ON COLUMN mv_tv_params.hdmi_version IS 'HDMI 版本';
+COMMENT ON COLUMN mv_tv_params.backlight_zones IS '背光分区数';

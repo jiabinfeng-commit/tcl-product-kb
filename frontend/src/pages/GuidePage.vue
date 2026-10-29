@@ -1,17 +1,20 @@
 <script setup>
+// 导购页：输入一句话 → POST /api/shop/guide → 展示回复、候选、出处与工具调用轨迹。
+// 页面只负责展示，不理解需求、不拼参数：约束解析和事实装配都在后端。
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { formatPrice, mediaUrl, shopApi } from '../api'
 import { addToCart } from '../demoStore'
 
-const message = ref('')
-const result = ref(null)
-const loading = ref(false)
-const error = ref('')
-const extractorMode = ref('rule')
-const addedId = ref(null)
-let addedTimer = null
+const message = ref('')          // 用户输入的原话
+const result = ref(null)         // 后端返回的完整导购结果
+const loading = ref(false)       // 请求进行中
+const error = ref('')            // 请求失败时的中文提示
+const extractorMode = ref('rule') // 'rule' 规则抽取 / 'llm' 模型抽取（失败回退规则）
+const addedId = ref(null)        // 刚加入购物车的 sku_id，用于按钮短暂反馈
+let addedTimer = null            // 反馈文案的定时器，重复点击时先清掉
 
+// 空态示例：覆盖四个品类+典型约束，点击即发送
 const examples = [
   '7000 左右，75 寸电视，主要看电影',
   '300 升左右的冰箱，家里 3 口人',
@@ -19,6 +22,8 @@ const examples = [
   '10 公斤洗烘一体机，预算 4000 以内',
 ]
 
+// 把后端识别出的约束转成可读标签：品类/预算区间/槽位/能效/只看有货。
+// 这是让用户核对「系统理解得对不对」的关键，避免黑箱推荐。
 const constraintChips = computed(() => {
   const c = result.value?.constraints
   if (!c) return []
@@ -40,6 +45,7 @@ const constraintChips = computed(() => {
   return chips
 })
 
+/** 提交导购请求：空输入或请求进行中直接忽略，避免重复点击。 */
 async function submit() {
   const text = message.value.trim()
   if (!text || loading.value) return
@@ -55,12 +61,14 @@ async function submit() {
   }
 }
 
+// 工具名 → 中文说明，用于「本次依据」面板
 const toolLabels = {
   search_products: '筛选在售商品',
   search_docs: '检索说明书原文',
   compare_products: '型号逐项对比',
 }
 
+// 品类 id → 中文名，轨迹面板里展示入参用
 const categoryLabels = {
   tv: '电视',
   refrigerator: '冰箱',
@@ -69,6 +77,10 @@ const categoryLabels = {
   monitor: '显示器',
 }
 
+/**
+ * 把一次工具调用的入参翻译成人话。
+ * 文档检索看 query；商品筛选则拼品类、预算、槽位、能效和库存条件。
+ */
 function traceArgs(args) {
   if (!args) return '—'
   if (args.query) {
@@ -87,6 +99,7 @@ function traceArgs(args) {
   return parts.join(' · ') || '全部在售'
 }
 
+/** 把一次工具调用的结果概括成一行摘要（候选数 / 原文段数）。 */
 function traceResult(entry) {
   const result = entry.result || {}
   if (result.candidates != null) {
@@ -96,11 +109,13 @@ function traceResult(entry) {
   return '—'
 }
 
+/** 点击示例：填入输入框并立即提交。 */
 function useExample(text) {
   message.value = text
   submit()
 }
 
+/** 加入购物车：缺货不可加；成功后在按钮上显示 1.8 秒「已加入」。 */
 function add(candidate) {
   if (!candidate.stock.in_stock) return
   addToCart(candidate, 1)

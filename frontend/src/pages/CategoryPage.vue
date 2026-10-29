@@ -1,4 +1,6 @@
 <script setup>
+// 商品列表页：品类筛选 + 关键词 + 价格区间 + 只看有货。
+// 筛选状态分两处：品类/关键词来自路由（可分享链接），价格/库存是页面本地状态。
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { shopApi } from '../api'
@@ -8,23 +10,26 @@ import EmptyState from '../components/EmptyState.vue'
 const route = useRoute()
 const router = useRouter()
 
-const categories = ref([])
-const products = ref([])
-const total = ref(0)
-const loading = ref(true)
-const error = ref('')
+const categories = ref([])   // 品类导航（只含有在售商品的品类）
+const products = ref([])     // 当前页商品
+const total = ref(0)         // 命中总数（可能大于已展示条数）
+const loading = ref(true)    // 列表请求进行中
+const error = ref('')        // 请求失败提示
 
-const q = ref(String(route.query.q || ''))
-const minPrice = ref('')
-const maxPrice = ref('')
-const inStock = ref(false)
+const q = ref(String(route.query.q || '')) // 搜索词，初始值来自 URL
+const minPrice = ref('')                   // 价格下限输入，空串表示不限
+const maxPrice = ref('')                   // 价格上限输入，空串表示不限
+const inStock = ref(false)                 // 只看有货
 
+// 路由里的品类 id；/category 时为空串表示全部
 const categoryId = computed(() => String(route.params.id || ''))
 const activeCategory = computed(() => categories.value.find((item) => item.id === categoryId.value))
+// 页面标题：品类名 > 搜索词 > 全部商品
 const heading = computed(() => {
   if (activeCategory.value) return activeCategory.value.name
   return q.value ? `搜索：${q.value}` : '全部商品'
 })
+// 结果条数说明；加载中/出错/零结果时不显示
 const shownNote = computed(() => {
   if (loading.value || error.value) return ''
   if (total.value === 0) return ''
@@ -34,6 +39,7 @@ const shownNote = computed(() => {
   return `共 ${total.value} 件商品。`
 })
 
+/** 加载品类导航；失败就退化成空数组，页面的商品列表仍可用。 */
 async function loadCategories() {
   try {
     categories.value = (await shopApi.categories()).categories
@@ -42,6 +48,11 @@ async function loadCategories() {
   }
 }
 
+/**
+ * 按当前筛选条件请求商品列表。
+ * 空筛选值不放进 params，避免发出无意义参数；
+ * limit 固定 60（演示库规模足够，一次取完不做分页）。
+ */
 async function loadProducts() {
   loading.value = true
   error.value = ''
@@ -64,10 +75,12 @@ async function loadProducts() {
   }
 }
 
+/** 「筛选」按钮：本地条件已实时存入 ref，直接重新请求即可。 */
 function applyFilters() {
   loadProducts()
 }
 
+/** 清空价格与库存条件（保留品类和搜索词）后重新请求。 */
 function resetFilters() {
   minPrice.value = ''
   maxPrice.value = ''
@@ -75,6 +88,7 @@ function resetFilters() {
   loadProducts()
 }
 
+/** 清除搜索词：改路由会触发下面的 watch，从而自动重新加载。 */
 function clearSearch() {
   router.push({
     name: 'category',
@@ -83,6 +97,7 @@ function clearSearch() {
   })
 }
 
+// 路由变化（切换品类 / 从别处带搜索词进来）时同步搜索框并重新加载
 watch(
   () => [route.params.id, route.query.q],
   () => {
@@ -91,6 +106,7 @@ watch(
   },
 )
 
+// 首次进入：并行加载品类导航与商品列表
 onMounted(() => {
   loadCategories()
   loadProducts()

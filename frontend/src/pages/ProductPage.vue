@@ -1,28 +1,37 @@
 <script setup>
+// 商品详情页：价格/库存/促销来自商城表，参数与出处来自知识库，
+// 两块数据在后端汇合（store.product_detail），这里只负责展示。
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { formatPrice, mediaUrl, shopApi } from '../api'
+import { formatPrice, knowledgeBaseUrl, mediaUrl, shopApi } from '../api'
 import { addToCart } from '../demoStore'
 import EmptyState from '../components/EmptyState.vue'
 import QuantityInput from '../components/QuantityInput.vue'
 
 const props = defineProps({
-  id: { type: String, required: true },
+  id: { type: String, required: true }, // 路由参数 product_id
 })
 
-const detail = ref(null)
+const detail = ref(null)   // 后端详情：sku / product / inventory / promotions
 const loading = ref(true)
-const error = ref('')
-const quantity = ref(1)
-const added = ref(false)
-const imageOk = ref(true)
-let timer = null
+const error = ref('')      // 加载失败提示（404 会特判文案）
+const quantity = ref(1)    // 购买数量
+const added = ref(false)   // 「已加入购物车」反馈
+const imageOk = ref(true)  // 商品图加载失败时回退占位图
+let timer = null           // 反馈复位定时器
 
-const sku = computed(() => detail.value?.sku || null)
-const knowledge = computed(() => detail.value?.product || null)
+// 拆出常用子对象，模板里少写 detail.value.xxx
+const sku = computed(() => detail.value?.sku || null)            // 商城侧：价格/库存
+const knowledge = computed(() => detail.value?.product || null)  // 知识库侧：参数/出处
 const parameters = computed(() => knowledge.value?.parameters || [])
+// 促销类型 → 中文标签
 const promotionLabels = { discount: '直降', threshold: '满减', coupon: '优惠券' }
 
+/**
+ * 加载详情。
+ * 进入前先清空旧数据与图片失败状态，避免切换商品时闪现上一个商品的参数；
+ * 出错（含 404）统一交给模板展示空态。
+ */
 async function load() {
   loading.value = true
   error.value = ''
@@ -37,6 +46,7 @@ async function load() {
   }
 }
 
+/** 加入购物车：缺货不可加；成功后按钮显示 1.8 秒「已加入购物车」。 */
 function add() {
   if (!sku.value || !sku.value.stock.in_stock) return
   addToCart(sku.value, quantity.value)
@@ -47,6 +57,7 @@ function add() {
   }, 1800)
 }
 
+// 路由参数变化（点进另一个商品）时重新加载；immediate 让首次进入也执行
 watch(() => props.id, load, { immediate: true })
 </script>
 
@@ -186,7 +197,7 @@ watch(() => props.id, load, { immediate: true })
           title="这个型号暂未收录结构化参数"
           description="没有参数不代表不支持。可以到产品知识库按型号查询资料原文。"
         >
-          <a href="/" class="btn">去产品知识库</a>
+          <a :href="knowledgeBaseUrl" class="btn">去产品知识库</a>
         </EmptyState>
 
         <p class="fine-print">

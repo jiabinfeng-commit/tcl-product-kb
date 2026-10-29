@@ -1,17 +1,22 @@
 <script setup>
+// 首页：品类入口 + 推荐商品 + 数据概览 + 跳转搜索。
 import { onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { formatPrice, shopApi } from '../api'
 import ProductCard from '../components/ProductCard.vue'
 
 const router = useRouter()
-const categories = ref([])
-const featured = ref([])
-const stats = ref(null)
+const categories = ref([]) // 品类卡片
+const featured = ref([])   // 推荐商品（取前 8 个）
+const stats = ref(null)    // 在售型号数/门店数等演示概览
 const loading = ref(true)
 const error = ref('')
-const query = ref('')
+const query = ref('')      // 首页搜索词
 
+/**
+ * 首屏数据：品类、推荐商品、概览三请求并行，
+ * 任一失败整体进入错误态（首页信息不完整时不如明确提示）。
+ */
 async function load() {
   loading.value = true
   error.value = ''
@@ -31,6 +36,7 @@ async function load() {
   }
 }
 
+/** 把搜索词带进列表页路由；空搜索词跳到全部商品。 */
 function search() {
   const value = query.value.trim()
   router.push({ name: 'category', query: value ? { q: value } : {} })

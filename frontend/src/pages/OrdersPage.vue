@@ -1,4 +1,6 @@
 <script setup>
+// 订单页：只读展示本机保存的演示订单，可一键清空。
+// 订单来自 demoStore.checkoutDemo()，不涉及后端交易。
 import { RouterLink } from 'vue-router'
 import { formatDate, formatPrice } from '../api'
 import { clearOrders, orders } from '../demoStore'

@@ -1,16 +1,23 @@
 """导购 Agent 核心（P3-A）：约束抽取 → 商品检索 → 证据装配 → 拒答。
 
-第一版刻意不调用 LLM：
-    · 抽取用规则，结果可回归、可解释；
-    · 商品过滤走 SQL，事实来自数据库与说明书参数；
+整体流程（对应下面的四个小节）：
+    ① 约束抽取：一句话 → ``Constraints``（品类/预算/槽位/能效/有货/歧义）；
+    ② 槽位核对：逐个商品比对参数表，得到 match / mismatch / unknown；
+    ③ 证据装配：把可核对的事实装进候选的 ``facts``，再生成中文理由；
+    ④ 主流程：分流资料检索、歧义、无品类、无候选，最后返回统一结构。
+
+设计原则：
+    · 规则抽取不调用 LLM，结果可回归、可解释，失败能定位到具体正则；
+    · 商品过滤走 SQL，事实来自数据库与说明书参数，模型没有编造入口；
     · 推荐理由只引用 ``product_parameters`` 里的值和出处，缺参数就明说。
-后续接 LLM 时只替换 ``parse_constraints``，工具与证据层不变。
 
 对外返回结构见 ``guide()``：
-    constraints / candidates / refused / reply / next_question / relaxations
+    constraints / candidates / refused / reply / next_question / relaxations / trace
 每个候选的 ``facts`` 是给评测用的「可核对事实」：
     kind=parameter 的事实必须能在该商品的参数表里逐字找到；
-    kind=price / stock 的事实必须与演示价、演示库存一致。
+    kind=identity 的事实来自型号名，必须说明「参数表未单独收录」；
+    kind=price / stock 的事实必须与演示价、演示库存一致；
+    kind=unknown 表示用户要的规格没收录，不能据此判断「不支持」。
 """
 
 from __future__ import annotations
@@ -21,6 +28,8 @@ from dataclasses import dataclass, field
 
 from . import knowledge, store
 
+# 品类口语词 → 品类 id。只做「命中即认为提到」，不做优先级；
+# 同时命中多个品类会交给 parse_category 判成歧义，而不是随便挑一个。
 CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
     "tv": ("电视", "智屏", "液晶电视", "大屏"),
     "refrigerator": ("冰箱", "冷藏", "冷冻"),
@@ -29,6 +38,9 @@ CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
     "monitor": ("显示器", "电竞屏", "办公屏"),
 }
 
+# 每个品类「最值得展示」的参数 key，按顺序取。
+# 用途：候选卡在没有命中槽位时，也要补 1–2 条有出处的参数作为推荐理由；
+# 对比工具也用它决定参数行的先后顺序。key 必须与 product_parameters 一致。
 CATEGORY_PRIORITY: dict[str, tuple[str, ...]] = {
     "tv": ("screen_size", "speaker_power", "rated_power"),
     "refrigerator": ("total_volume", "energy_level", "noise_level", "freezing_capacity"),
@@ -37,9 +49,11 @@ CATEGORY_PRIORITY: dict[str, tuple[str, ...]] = {
     "monitor": ("resolution", "product_size", "power"),
 }
 
-# 匹数 → 制冷量（W）。只用于把口语转成可核对的参数区间。
+# 匹数 → 制冷量（W）。只用于把口语「3 匹」转成可核对的参数区间；
+# 这是行业近似值，不是精确换算，所以核对时仍带 15% 容差（见 TOLERANCE）。
 PI_TO_W = {1: 2600, 1.5: 3500, 2: 5100, 3: 7200, 5: 12000}
 
+# 槽位 kind → 前端展示用中文标签。Slot 构造时若没显式给 label 就查这张表。
 SLOT_LABELS = {
     "screen_size_in": "屏幕尺寸",
     "monitor_size_in": "屏幕尺寸",
@@ -54,10 +68,15 @@ KNOWLEDGE_QUERY_MARKERS = (
     "维修", "不制冷", "不脱水", "不启动", "漏水", "异响",
 )
 
+# 槽位核对容差。尺寸/公斤用绝对值，容量/制冷量用相对值：
+#   · 300 升说「左右」，282–285 L 都算合理，用 15% 相对容差；
+#   · 75 寸说「左右」，73–77 寸都算合理，用 ±2 英寸；
+#   · 10 公斤说「左右」，9.4–10.6 kg 都算合理，用 ±0.6 kg。
+# 容差过小会把可选范围压成空集，过大则会把明显不匹配的型号混进来。
 TOLERANCE = {
     "screen_size_in": 2.0,
     "monitor_size_in": 2.0,
-    "volume_l": 0.15,      # 相对值
+    "volume_l": 0.15,      # 相对值：|实际-目标| / 目标
     "cooling_w": 0.15,
     "wash_kg": 0.6,
 }
@@ -65,22 +84,49 @@ TOLERANCE = {
 
 @dataclass
 class Slot:
+    """用户提到的一个可核对规格，例如「300 升」「3 匹」「75 寸」。
+
+    字段：
+        kind  槽位类型，决定去参数表查哪个 key，以及用哪种容差。
+              取值：screen_size_in / monitor_size_in / volume_l / cooling_w / wash_kg
+        value 归一化后的数值。匹数在这里已经换算成 W，方便和参数表直接比。
+        raw   用户原话片段（如「300升」），只用于回显和排查，不参与匹配。
+        label 中文展示名（如「容量」），由 __post_init__ 按 kind 自动补。
+    """
+
     kind: str
     value: float
     raw: str
     label: str = ""
 
     def __post_init__(self) -> None:
+        """构造后补默认标签，保证每处展示都能拿到中文名。"""
         if not self.label:
             self.label = SLOT_LABELS.get(self.kind, self.kind)
 
     def to_dict(self) -> dict:
+        """转成 JSON 友好的 dict，供 API 返回和 trace 记录使用。"""
         return {"kind": self.kind, "value": self.value, "raw": self.raw,
                 "label": self.label or SLOT_LABELS.get(self.kind, self.kind)}
 
 
 @dataclass
 class Constraints:
+    """一句话里抽出的全部硬约束；规则抽取和 LLM 抽取最终都落到这个结构。
+
+    字段：
+        message              用户原话，保留用于追问和排查。
+        category             命中的品类 id（tv/refrigerator/...）；歧义或未识别时为 None。
+        category_name        品类中文名，展示和回复用；由 category 反查得到。
+        budget_min           预算下限（元）；只说上限时为 None。
+        budget_max           预算上限（元）；「左右」会留 10% 余量后放这里。
+        budget_raw           预算原话片段，只用于回显，不参与筛选。
+        slots                尺寸/容量/匹数/公斤等可核对槽位列表（见 Slot）。
+        energy_level         能效等级「一级/二级/三级」；没提为 None。
+        in_stock             用户是否要求「只看有货/现货」。
+        ambiguous_categories 同时命中的多个品类中文名；非空时主流程会追问，不筛选。
+    """
+
     message: str
     category: str | None = None
     category_name: str | None = None
@@ -93,6 +139,7 @@ class Constraints:
     ambiguous_categories: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
+        """序列化成 API/trace 使用的结构；预算统一标 is_mock=true。"""
         return {
             "category": self.category,
             "category_name": self.category_name,
@@ -105,6 +152,10 @@ class Constraints:
         }
 
     def summary(self) -> str:
+        """把约束拼成一句中文，例如「冰箱、预算 ≤ ¥3000、容量 300 L」。
+
+        只用于回复和 trace 展示；没有条件时返回「未提取到明确条件」。
+        """
         parts = []
         if self.category_name:
             parts.append(self.category_name)
@@ -130,19 +181,39 @@ class Constraints:
 # ------------------------------------------------------------
 
 def _money(number: str, wan: str | None) -> float:
+    """把「1.2 万」这类文本换成元；第二个参数是正则捕获到的「万」字（可能为空）。
+
+    例：_money("1.2", "万") -> 12000.0；_money("5000", None) -> 5000.0。
+    """
     value = float(number)
     return value * 10000 if wan else value
 
 
 def parse_budget(message: str) -> tuple[float | None, float | None, str]:
-    """返回 (min, max, raw)。口语预算一律按演示价处理，不冒充真实价格。"""
+    """从口语里抽预算区间，返回 (min, max, raw)。
+
+    匹配顺序（先具体、后宽泛，避免「3000-5000」被单值规则先吃掉）：
+        ① 区间：3000-5000 / 3000到5000 / 3000至5000
+        ② 「万」：1万以内 / 1.2万左右 / 2万以上
+        ③ 常用说法：预算5000、5000以内、不超过5000、5000以上、7999元左右
+        ④ 兜底：只说「7999元」也按上限附近处理，留 10% 余量
+
+    语义约定：
+        · 「以内/以下/不超过/最多」→ 只设上限；
+        · 「以上/起步」→ 只设下限；
+        · 「左右/上下/附近」→ 目标值 × 1.1 作为上限（给一点浮动空间）；
+        · 明确说「预算5000」时就是 5000，不再加余量。
+    所有金额都是演示价口径，API 返回时会标 is_mock=true。
+    """
+    # 先去掉千分位逗号，避免「5,000」被拆成两个数。
     text = message.replace(",", "").replace("，", "")
-    # 3000-5000 / 3000到5000 先于单值匹配
+    # ① 区间写法先于单值匹配：「3000-5000」不能被当成两个独立预算。
     match = re.search(r"(\d{3,6})\s*(?:-|~|到|至)\s*(\d{3,6})", text)
     if match:
         low, high = float(match.group(1)), float(match.group(2))
         return min(low, high), max(low, high), match.group(0)
-    # 「1 万以内」「1.2 万左右」这类以「万」为单位的口语预算。
+    # ② 「1 万以内」「1.2 万左右」这类以「万」为单位的口语预算。
+    #    万只作为单位换算，不改变「以内/以上/左右」的语义。
     match = re.search(r"(\d+(?:\.\d+)?)\s*万\s*(?:元|块)?\s*"
                       r"(以内|以下|之内|封顶|左右|上下|附近|以上|起步)?", text)
     if match:
@@ -152,6 +223,8 @@ def parse_budget(message: str) -> tuple[float | None, float | None, str]:
         if match.group(2) in {"左右", "上下", "附近"}:
             value = round(value * 1.1, 2)
         return None, value, match.group(0).strip()
+    # ③ 常用预算说法。每条是 (正则, 语义)：max 只设上限，min 只设下限，
+    #    target 表示「左右」，最后会乘 1.1 变成上限。
     patterns = [
         (r"(?:预算|价格|价位)\s*(?:在|是|大概|约)?\s*(\d+(?:\.\d+)?)\s*(万)?\s*(?:元|块)?\s*(?:以内|以下|之内|封顶|左右|上下|附近)?", "max"),
         (r"(\d+(?:\.\d+)?)\s*(万)?\s*(?:元|块)\s*(?:以内|以下|之内|封顶)", "max"),
@@ -180,6 +253,14 @@ def parse_budget(message: str) -> tuple[float | None, float | None, str]:
 
 
 def parse_category(message: str, categories: list[dict]) -> tuple[str | None, list[str]]:
+    """识别品类，返回 (唯一品类 id | None, 全部命中的品类 id 列表)。
+
+    逻辑：
+        1. 用 CATEGORY_KEYWORDS 里的口语词 + 数据库里的品类中文名逐个匹配；
+        2. 只命中一个 → 直接返回；
+        3. 命中多个或一个都没有 → 返回 None 和命中列表，
+           交给主流程追问（「先看哪一个」「你想看哪类家电」），不瞎猜。
+    """
     found: list[str] = []
     for category in categories:
         cid = category["id"]
@@ -193,6 +274,15 @@ def parse_category(message: str, categories: list[dict]) -> tuple[str | None, li
 
 
 def parse_slots(message: str, category: str | None) -> list[Slot]:
+    """按品类抽取规格槽位；不同品类认的单位不同，避免把「10 公斤」当容量。
+
+    每个品类最多抽一个槽位：
+        · 电视/显示器：75寸 / 32英寸 → 屏幕尺寸（kind 不同，容差相同）；
+        · 冰箱：300升 / 300L → 容积；
+        · 空调：3匹 → 7200 W；或直接说 3500W → 制冷量；
+        · 洗衣机：10公斤 / 10kg → 洗涤容量。
+    没识别出品类时直接返回空列表，因为槽位含义依赖品类。
+    """
     slots: list[Slot] = []
     if category in {"tv", "monitor"}:
         match = re.search(r"(\d{2,3})\s*(?:寸|英寸|吋)", message)
@@ -220,6 +310,17 @@ def parse_slots(message: str, category: str | None) -> list[Slot]:
 
 
 def parse_constraints(message: str, categories: list[dict] | None = None) -> Constraints:
+    """规则抽取主入口：一句话 → Constraints。
+
+    步骤：
+        1. 品类（可能得到歧义列表）；
+        2. 预算区间；
+        3. 按品类抽尺寸/容量/匹数/公斤；
+        4. 能效等级与「只看有货」；
+        5. 把歧义 id 翻成中文名，便于直接回显给用户。
+
+    categories 允许外部传入，测试可注入假品类；默认查数据库。
+    """
     categories = categories if categories is not None else store.categories()
     category, ambiguous = parse_category(message, categories)
     by_id = {c["id"]: c["name"] for c in categories}
@@ -244,6 +345,8 @@ def parse_constraints(message: str, categories: list[dict] | None = None) -> Con
 # ② 槽位核对（参数优先，型号名兜底）
 # ------------------------------------------------------------
 
+# 这些参数天生应该是数字。若库里存的是「约」「-」之类无数字的文本，
+# 视为未收录，不能拿来做推荐理由（否则会出现「容量 约」这种废话）。
 NUMERIC_KEYS = {
     "screen_size", "total_volume", "fridge_volume", "freezer_volume",
     "cooling_capacity_w", "wash_spin", "drying_capacity", "noise_level",
@@ -253,6 +356,15 @@ NUMERIC_KEYS = {
 
 
 def meaningful(param: dict | None) -> bool:
+    """判断一条参数是否「有实际内容」。
+
+    返回 False 的情况：
+        · 参数不存在；
+        · 值是空串、暂未收录、约、-、—、无；
+        · 数值型 key 的值里连一个数字都没有。
+    为什么单独抽出来：候选事实、对比单元格、槽位核对三处都要用同一套判断，
+    否则会出现「参数表里有这条，但展示成空值」的不一致。
+    """
     if not param:
         return False
     value = str(param.get("value") or "").strip()
@@ -264,6 +376,11 @@ def meaningful(param: dict | None) -> bool:
 
 
 def _param(detail: dict, keys: tuple[str, ...]) -> dict | None:
+    """按 key 优先级从商品详情里取第一条「有意义」的参数。
+
+    keys 允许兜底顺序，例如容积先找 total_volume 再找 fridge_volume；
+    全部没命中或只有空值则返回 None（调用方按 unknown 处理）。
+    """
     params = (detail.get("product") or {}).get("parameters") or []
     by_key = {p["key"]: p for p in params}
     for key in keys:
@@ -274,17 +391,32 @@ def _param(detail: dict, keys: tuple[str, ...]) -> dict | None:
 
 
 def _param_number(param: dict) -> float | None:
-    """从参数展示值里取第一个数字（catalog 不返回 value_num）。"""
+    """从参数的展示文本里取第一个数字。
+
+    例：「282.0l」→ 282.0；「7330W」→ 7330.0；「一级」→ None。
+    为什么不直接用 value_num：catalog 对外只返回展示值，这里保持同一数据源，
+    避免参数表和详情页展示两套数字。
+    """
     match = re.search(r"(\d+(?:\.\d+)?)", str(param.get("value") or ""))
     return float(match.group(1)) if match else None
 
 
 def _model_size_inches(model: str) -> float | None:
+    """从型号名开头猜尺寸：75T7E → 75，PID32... → 32，L55... → 55。
+
+    仅在参数表没有单独收录 screen_size 时兜底；
+    走这条路的证据必须标成 identity，不能伪装成参数表事实。
+    """
     match = re.match(r"^(?:PID|L)?(\d{2})", model or "")
     return float(match.group(1)) if match else None
 
 
 def _model_wash_kg(model: str) -> float | None:
+    """从洗衣机型号猜容量：XQG100... → 10.0 kg。
+
+    规则：型号开头两位/三位数字，≥50 时按「10 公斤写成 100」处理（除以 10）。
+    同样只作 identity 兜底，参数表有 wash_spin 时优先用参数表。
+    """
     match = re.match(r"^(?:XQG)?(\d{2,3})", model or "")
     if not match:
         return None
@@ -293,6 +425,11 @@ def _model_wash_kg(model: str) -> float | None:
 
 
 def _model_cooling_w(model: str) -> float | None:
+    """从空调型号猜制冷量：KFR-72... → 7200 W。
+
+    行业命名里型号数字通常代表百瓦（72 → 7200W）。
+    同样只在 cooling_capacity_w 缺失时兜底，并标成 identity。
+    """
     match = re.search(r"KFRd?-(\d{2,3})", model or "")
     if not match:
         return None
@@ -300,7 +437,19 @@ def _model_cooling_w(model: str) -> float | None:
 
 
 def _match_slot(slot: Slot, detail: dict) -> dict:
-    """返回 {status: match|mismatch|unknown, fact: dict|None}。"""
+    """核对一个用户槽位是否被某商品满足。
+
+    返回三态：
+        match     命中，fact 是可直接展示的证据（parameter 或 identity）；
+        mismatch  明确不满足，调用方应剔除该商品；
+        unknown   参数表和型号名都判断不了，不能剔除，要标注「暂未收录」。
+
+    步骤：
+        1. 按槽位类型依次尝试参数表 key（见每个分支）；
+        2. 参数表没有时用型号名兜底（identity），并记录 via；
+        3. 用 TOLERANCE 比较实际值与用户目标；
+        4. 命中后按 via 生成 parameter / identity 事实。
+    """
     model = (detail.get("sku") or {}).get("model", "")
     param = None
     actual = None
@@ -309,6 +458,7 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
     tolerance = TOLERANCE.get(slot.kind, 0)
 
     if slot.kind == "screen_size_in":
+        # 电视优先查 screen_size；库里有的记录用 cm，需要换算成英寸。
         param = _param(detail, ("screen_size",))
         value = _param_number(param) if param else None
         if value is not None:
@@ -319,14 +469,17 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
             actual = _model_size_inches(model)
             via = "identity" if actual is not None else ""
     elif slot.kind == "monitor_size_in":
+        # 显示器参数表没有可靠的尺寸字段，统一从型号名开头取。
         actual = _model_size_inches(model)
         via = "identity" if actual is not None else ""
     elif slot.kind == "volume_l":
+        # 冰箱先看总容积，再看冷藏室容积；冷冻室不拿来冒充「300 升」。
         param = _param(detail, ("total_volume", "fridge_volume"))
         actual = _param_number(param) if param else None
         unit = param.get("unit") or "L" if param else ""
         via = "parameter" if actual is not None else ""
     elif slot.kind == "cooling_w":
+        # 空调优先用参数表的制冷量；缺失时用 KFR-72 这类型号数字兜底。
         param = _param(detail, ("cooling_capacity_w",))
         actual = _param_number(param) if param else None
         if actual is not None:
@@ -336,6 +489,7 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
             actual = _model_cooling_w(model)
             via = "identity" if actual is not None else ""
     elif slot.kind == "wash_kg":
+        # 洗烘一体机优先看洗涤容量 wash_spin，再看烘干容量。
         param = _param(detail, ("wash_spin", "drying_capacity"))
         actual = _param_number(param) if param else None
         if actual is not None:
@@ -345,9 +499,11 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
             actual = _model_wash_kg(model)
             via = "identity" if actual is not None else ""
 
+    # 参数和型号都判断不了：不剔除，交给上层标「暂未收录」。
     if actual is None:
         return {"status": "unknown", "fact": None}
 
+    # 容量/制冷量用相对容差，尺寸/公斤用绝对容差。
     if slot.kind in {"volume_l", "cooling_w"}:
         ok = abs(actual - slot.value) / max(slot.value, 1) <= tolerance
     else:
@@ -356,6 +512,7 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
     if not ok:
         return {"status": "mismatch", "fact": None}
 
+    # 走参数表：证据可以点开原文；走型号名：只能说明「型号名标注」，不给假出处。
     if via == "parameter" and param:
         fact = {
             "kind": "parameter", "key": param["key"], "name": param.get("name") or param["key"],
@@ -375,6 +532,13 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
 
 
 def _match_energy(detail: dict, level: str | None) -> dict:
+    """核对能效等级，返回 {status: none|match|mismatch|unknown, fact}。
+
+        用户没提能效           → none（不产生事实）
+        参数表没有 energy_level → unknown（保留商品，标注暂未收录）
+        参数值与需求一致        → match（生成带出处的 parameter 事实）
+        明确不一致              → mismatch（调用方剔除）
+    """
     if not level:
         return {"status": "none", "fact": None}
     param = _param(detail, ("energy_level",))
@@ -397,6 +561,14 @@ def _match_energy(detail: dict, level: str | None) -> dict:
 # ------------------------------------------------------------
 
 def _param_fact(param: dict, note: str = "") -> dict:
+    """把一条 product_parameters 记录装成 evidence fact。
+
+    字段：
+        kind   固定 parameter；
+        key/name/value  参数键、中文名、展示值；
+        note   给用户看的说明，默认「可点开出处核对」；
+        source 文档名、页码、可打开链接；缺文档映射时字段可能为 None。
+    """
     return {
         "kind": "parameter", "key": param["key"],
         "name": param.get("name") or param["key"], "value": param.get("value"),
@@ -407,12 +579,17 @@ def _param_fact(param: dict, note: str = "") -> dict:
 
 
 def _price_fact(sku: dict) -> dict:
+    """价格事实：来自 shop_sku 演示价，明确标 is_mock，不生成出处链接。"""
     return {"kind": "price", "key": "sale_price", "name": "演示价",
             "value": f"¥{sku['price']['sale']:,.0f}", "note": "价格 is_mock=true",
             "source": None}
 
 
 def _stock_fact(sku: dict) -> dict:
+    """库存事实：来自 shop_inventory 汇总，明确标 is_mock。
+
+    有货显示「N 件」，无货显示「暂时缺货」；不暴露具体仓库分布。
+    """
     stock = sku["stock"]
     return {"kind": "stock", "key": "available", "name": "演示库存",
             "value": f"{stock['available']} 件" if stock["in_stock"] else "暂时缺货",
@@ -421,6 +598,21 @@ def _stock_fact(sku: dict) -> dict:
 
 def _candidate(detail: dict, matched: list[dict], slots: list[Slot],
                energy_unknown: bool = False) -> dict:
+    """把一个通过硬约束的商品装成候选卡（含 facts 和中文 reasons）。
+
+    步骤：
+        1. 收集槽位/能效命中的参数证据；
+        2. 按品类优先级补 1–2 条有出处的参数（避免卡片只有价格）；
+        3. 追加价格、库存事实（都标演示数据）；
+        4. 用户提了但参数表没有的规格，追加 unknown 事实；
+        5. 按事实类型生成 reasons 文案。
+
+    参数：
+        detail           store.product_detail 的返回（sku + product.parameters）
+        matched          _match_slot/_match_energy 的结果列表
+        slots            用户原始槽位，用来计算 unknown_slots
+        energy_unknown   用户要能效但参数表没有 → 追加一条 unknown
+    """
     sku = detail["sku"]
     product = detail.get("product") or {}
     facts: list[dict] = []
@@ -430,6 +622,7 @@ def _candidate(detail: dict, matched: list[dict], slots: list[Slot],
     unknown_slots = [slot for slot in slots
                      if not any(m["fact"] and m["fact"]["slot"] == slot.label for m in matched)]
 
+    # 按品类优先级补事实，最多补到「命中槽位数 + 2 条」，避免卡片过长。
     used = {fact["key"] for fact in facts}
     params = product.get("parameters") or []
     by_key = {p["key"]: p for p in params}
@@ -453,6 +646,8 @@ def _candidate(detail: dict, matched: list[dict], slots: list[Slot],
                       "value": "暂未收录", "slot": "能效等级",
                       "note": "参数表没有能效等级，不能据此判断是否满足", "source": None})
 
+    # 理由文案按事实类型区分：参数带文档名/页码，演示数据明确标注，
+    # unknown 只写「暂时无法确认」，绝不写成「不支持」。
     reasons = []
     for fact in facts:
         if fact["kind"] == "unknown":
@@ -488,6 +683,15 @@ def _candidate(detail: dict, matched: list[dict], slots: list[Slot],
 
 
 def _score(candidate: dict, constraints: Constraints) -> float:
+    """给候选打排序分，分越高越靠前。
+
+    评分项：
+        · 参数证据 +10 / 型号名证据 +6（有出处的优先）；
+        · 有货 +2；
+        · 参数完整度：最多 +2.5（param_count 封顶 5 条）；
+        · 预算贴合度：越接近上限越高，最多 +2。
+    分数只用于同品类内排序，不改变硬约束是否通过。
+    """
     score = 0.0
     for fact in candidate["facts"]:
         if fact.get("slot"):
@@ -505,6 +709,13 @@ def _score(candidate: dict, constraints: Constraints) -> float:
 
 
 def _relaxations(constraints: Constraints, total_in_category: int) -> list[str]:
+    """候选为空时，生成用户可以自己执行的放宽建议。
+
+    只针对用户提过的条件给建议（预算、尺寸、容量、匹数、公斤、有货），
+    不主动推荐具体型号，也不偷偷降级条件。
+    total_in_category 只用于最后兜底判断：连品类都有货但条件全不满足时，
+    提示「减少一个硬性条件」。
+    """
     tips: list[str] = []
     if constraints.budget_max is not None:
         tips.append(f"把预算上限从 ¥{constraints.budget_max:g} 放宽到 "
@@ -537,7 +748,9 @@ def select_candidates(constraints: Constraints, limit: int = 3) -> dict:
     先 SQL 过滤品类/预算/库存，再逐商品核对槽位与能效，
     参数缺失只标 unknown，不因为「查不到」就判不支持。
     """
+    # 品类总量不叠加预算/库存，用于拒答时说明「一共多少，筛完剩多少」。
     total_in_category = store.list_products(category=constraints.category, limit=1)["total"]
+    # 第一层硬过滤放 SQL：品类、预算、库存；最多取 60 个再逐条核对参数。
     listed = store.list_products(
         category=constraints.category,
         min_price=constraints.budget_min,
@@ -547,6 +760,7 @@ def select_candidates(constraints: Constraints, limit: int = 3) -> dict:
     )
     candidates: list[dict] = []
     for sku in listed["products"]:
+        # 第二层硬过滤：槽位与能效。参数缺失不算 mismatch，保留并标 unknown。
         detail = store.product_detail(sku["product_id"])
         if detail is None:
             continue
@@ -559,6 +773,7 @@ def select_candidates(constraints: Constraints, limit: int = 3) -> dict:
         candidates.append(_candidate(detail, matched, constraints.slots,
                                      energy_unknown=energy["status"] == "unknown"))
 
+    # 排序只影响展示顺序；limit 限制在 1–6，避免一次返回过多卡片。
     candidates.sort(key=lambda item: _score(item, constraints), reverse=True)
     return {
         "candidates": candidates[:max(1, min(limit, 6))],
@@ -571,6 +786,17 @@ def select_candidates(constraints: Constraints, limit: int = 3) -> dict:
 # ------------------------------------------------------------
 
 def _trace(tool: str, args: dict, result: dict, started: float) -> list[dict]:
+    """记录一次工具调用，返回前端「本次依据」面板用的列表。
+
+    字段：
+        step        调用序号（当前单轮只有 1 步，多轮扩展时递增）；
+        tool        工具名，如 search_products / search_docs；
+        args        实际入参（已归一化，不含用户原话之外的敏感信息）；
+        result      结果摘要（候选数、品类总量或原文段数），不是完整结果；
+        elapsed_ms  耗时，仅展示，不参与确定性比较。
+
+    started 是调用前的 time.perf_counter() 时间点。
+    """
     return [{
         "step": 1, "tool": tool,
         "args": args, "result": result,
@@ -579,12 +805,36 @@ def _trace(tool: str, args: dict, result: dict, started: float) -> list[dict]:
 
 
 def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
-    """extractor 取值：rule（默认，确定性）/ llm（模型抽取，失败回退规则）/
-    replay（只供测试回放录制结果，不联网）。"""
+    """导购主入口：一句话 → 推荐/资料/拒答，返回统一结构。
+
+    参数：
+        message    用户原始输入，1–500 字（HTTP 层已校验）。
+        limit      最多返回几个候选，最终限制在 1–6。
+        extractor  rule   = 规则抽取（默认，确定性、零网络）；
+                   llm    = 模型抽取，任何失败自动回退规则；
+                   replay = 回放录制结果，只供测试，不联网。
+
+    返回字段：
+        mode          recommend（选型）或 knowledge（资料检索）；
+        constraints   抽取出的约束 dict；
+        candidates    候选列表（knowledge 模式为空）；
+        sources       原文片段（仅 knowledge 模式）；
+        refused       是否没有可用结果；
+        reply         给用户看的中文回复；
+        next_question 下一轮追问（可能为空）；
+        relaxations   无候选时的放宽建议；
+        trace         工具调用记录；
+        extractor     抽取来源与回退原因；
+        notice        数据口径提醒（演示数据 / 原文检索）。
+
+    分流顺序：空输入 → 抽取 → 资料类问题 → 歧义品类 → 未识别品类 →
+    正常筛选 → 无候选拒答 / 有候选返回。
+    """
     if extractor not in {"rule", "llm", "replay"}:
         raise ValueError(f"未知抽取方式：{extractor}")
     message = (message or "").strip()
     if not message:
+        # 空输入不报错：给一句追问即可，保持前端交互连贯。
         return {
             "mode": "recommend",
             "message": message, "constraints": None, "candidates": [], "refused": True,
@@ -596,6 +846,7 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
         }
 
     if extractor == "rule":
+        # 确定性路径：不联网，结果可逐字段回归。
         constraints = parse_constraints(message)
         extractor_meta = {"source": "rule", "mode": "rule",
                           "fallback": False, "reason": ""}
@@ -607,6 +858,7 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
                 message, mode="replay")
         else:
             constraints, extractor_meta = extractor_module.extract_or_fallback(message)
+    # 分流 1：故障/说明书类问题走资料检索，不做商品筛选，也不生成结论。
     if any(marker in message for marker in KNOWLEDGE_QUERY_MARKERS):
         started = time.perf_counter()
         result = knowledge.answer_from_docs(message, constraints.category or "")
@@ -627,6 +879,7 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
             "extractor": extractor_meta,
             "notice": "原文检索，未做生成式改写",
         }
+    # 分流 2：同时提到多个品类 → 请用户二选一，不猜。
     if constraints.ambiguous_categories:
         return {
             "mode": "recommend",
@@ -638,6 +891,7 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
             "relaxations": [], "trace": [], "extractor": extractor_meta,
             "notice": store.DEMO_NOTICE,
         }
+    # 分流 3：一个品类都没识别出来 → 追问品类，不返回全站商品。
     if not constraints.category:
         return {
             "mode": "recommend",
@@ -664,6 +918,7 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
     }, {"candidates": len(candidates), "total_in_category": total_in_category,
         "refused": not candidates}, started)
 
+    # 分流 4：有品类但筛不出候选 → 如实说明数量，并给可执行的放宽建议。
     if not candidates:
         reply = (f"在当前离线商城（{constraints.category_name}，共 {total_in_category} 个在售型号）里，"
                  f"没有找到同时满足「{constraints.summary()}」的型号。")
@@ -678,6 +933,7 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
             "notice": store.DEMO_NOTICE,
         }
 
+    # 分流 5：有候选。没提预算时顺手追问一次，但不阻断展示。
     reply = (f"按「{constraints.summary()}」在 {total_in_category} 个在售"
              f"{constraints.category_name}里筛出 {len(candidates)} 个候选。"
              "推荐理由只引用参数表和演示价格、库存；没有收录的规格会明确标注。")
