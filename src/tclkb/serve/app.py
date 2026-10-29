@@ -46,7 +46,9 @@ def create_app() -> FastAPI:
     app = FastAPI(title="TCL 产品知识平台", version="0.5.0")
     from .uploads import get_manager, MAX_FILE_BYTES, EXTENSIONS, clean_filename
     from .embedding import router as embedding_router, get_model_store
+    from .shop_api import router as shop_router
     app.include_router(embedding_router)
+    app.include_router(shop_router)
 
     class BodyTooLarge(Exception):
         pass
