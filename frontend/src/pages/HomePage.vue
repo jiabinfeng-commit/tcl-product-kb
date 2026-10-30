@@ -4,6 +4,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { formatPrice, mediaUrl, shopApi } from '../api'
+import CategoryIcon from '../components/CategoryIcon.vue'
 import ProductCard from '../components/ProductCard.vue'
 
 const feed = ref(null)          // 首页聚合数据
@@ -117,7 +118,9 @@ onMounted(load)
             :to="`/category/${category.id}`"
             class="xl-category-chip"
           >
-            <span class="xl-category-icon" aria-hidden="true">{{ category.name.slice(0, 1) }}</span>
+            <span class="xl-category-icon" aria-hidden="true">
+              <CategoryIcon :id="category.id" />
+            </span>
             <strong>{{ category.name }}</strong>
             <small>{{ category.product_count }} 款在售</small>
           </RouterLink>
@@ -133,22 +136,14 @@ onMounted(load)
           </div>
           <RouterLink class="xl-text-link" to="/category">全部商品 →</RouterLink>
         </div>
-        <div class="xl-flash-grid">
-          <RouterLink
+        <!-- 限时优惠与精选共用同一种商品卡，避免一页出现两套卡片版式 -->
+        <div class="xl-product-grid">
+          <ProductCard
             v-for="item in feed.flash"
             :key="item.product_id"
-            :to="`/product/${item.product_id}`"
-            class="xl-flash-card"
-          >
-            <img :src="mediaUrl(item.image_url)" :alt="item.title" loading="lazy" />
-            <div>
-              <p class="xl-flash-tag">{{ discount(item) }}</p>
-              <h3>{{ item.title }}</h3>
-              <p class="xl-price"><strong>{{ formatPrice(item.price.sale) }}</strong>
-                <s>{{ formatPrice(item.price.list) }}</s>
-              </p>
-            </div>
-          </RouterLink>
+            :product="item"
+            :badge-text="discount(item)"
+          />
         </div>
       </section>
 

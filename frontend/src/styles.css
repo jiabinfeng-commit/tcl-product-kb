@@ -5678,7 +5678,7 @@ h3 {
 
 /* ---------- 首页：fog 产品瓦片 + 直角 + 白色细缝 ---------- */
 .xl-section {
-  padding-top: 56px;
+  padding-top: 76px;
 }
 
 .xl-hero {
@@ -5806,131 +5806,97 @@ h3 {
   background: var(--xl-fog);
 }
 
+/* 品类入口：白卡 + 线性图标，恢复「图标 + 名称 + 在售数」的信息结构 */
 .xl-category-row {
-  gap: 1px;
-  padding: 1px;
-  background: var(--xl-line);
+  gap: 12px;
+  padding: 0;
+  background: transparent;
 }
 
 .xl-category-chip {
-  gap: 10px;
-  padding: 24px 14px;
-  border: 0;
-  border-radius: 0;
-  background: var(--xl-announce);
-  transition: background 0.18s ease;
+  gap: 8px;
+  padding: 20px 12px;
+  border: 1px solid var(--xl-line);
+  border-radius: 16px;
+  background: #fff;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
 }
 
 .xl-category-chip:hover {
-  border-color: transparent;
-  background: var(--xl-fog);
-  transform: none;
+  border-color: #d6e2f7;
+  background: #fff;
+  box-shadow: 0 10px 24px rgba(24, 44, 74, 0.05);
+  transform: translateY(-2px);
 }
 
 .xl-category-icon {
-  width: auto;
-  height: auto;
-  border-radius: 0;
-  background: transparent;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--xl-fog);
   color: var(--xl-ink);
-  font-family: "Open Sans", "PingFang SC", sans-serif;
-  font-size: 22px;
-  font-weight: 600;
+}
+
+.xl-category-svg {
+  width: 22px;
+  height: 22px;
 }
 
 .xl-category-chip strong {
   color: var(--xl-ink);
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 500;
 }
 
 .xl-category-chip small {
   color: var(--xl-muted);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
+/* 区块标题：标题与说明之间留出呼吸感，eyebrow 回到小字距 */
 .xl-section-head {
-  margin-bottom: 24px;
+  margin-bottom: 28px;
 }
 
 .xl-section-head h2 {
   color: var(--xl-ink);
-  font-size: 32px;
+  font-size: 30px;
   font-weight: 600;
   letter-spacing: -0.03em;
 }
 
-.xl-flash-grid {
-  gap: 16px;
+.xl-section-head .xl-eyebrow {
+  margin-bottom: 8px;
+  font-size: 11px;
+  letter-spacing: 0.16em;
 }
 
-.xl-flash-card {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: var(--xl-fog);
-  transition: background 0.18s ease;
-}
-
-.xl-flash-card:hover {
-  border-color: transparent;
-  box-shadow: none;
-  background: #ececec;
-}
-
-.xl-flash-card > div {
-  order: 1;
-  padding: 22px 22px 8px;
-}
-
-.xl-flash-card img {
-  order: 2;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1.15;
-  margin-top: auto;
-  padding: 0 14px 14px;
-  border-radius: 0;
-  background: transparent;
-  object-fit: contain;
-}
-
-.xl-flash-card h3 {
-  margin: 6px 0 10px;
-  color: var(--xl-ink);
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: -0.02em;
-}
-
-.xl-flash-tag {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--xl-gold);
-  font-size: 12px;
-  font-weight: 400;
-}
-
+/* 限时优惠已改用 ProductCard 统一版式，旧的 .xl-flash-card 样式不再需要 */
 .xl-product-grid {
-  gap: 16px;
+  gap: 20px;
 }
 
 .xl-split-section {
   gap: 48px;
 }
 
+/* 分栏里的子项默认 min-width:auto，长标题会把整列撑出视口；
+   统一压到 0，让文字在自己的格子里截断，而不是把页面撑宽。 */
+.xl-split-section > * {
+  min-width: 0;
+}
+
 .xl-rank-list {
   gap: 1px;
+  min-width: 0;
   background: var(--xl-line);
 }
 
 .xl-rank-item {
   gap: 16px;
+  min-width: 0;
   padding: 16px 20px;
   border: 0;
   border-radius: 0;
@@ -6001,59 +5967,76 @@ h3 {
   font-size: 13px;
 }
 
-/* ---------- 商品卡：文字在上、渲染图在下，直角 fog 瓦片 ---------- */
+/* ---------- 商品卡（P10 排版）：图在上、信息在下，白卡细边、统一高度 ----------
+   三条规则：
+   ① 图区固定 4:3、产品图 contain 居中，整行卡片对齐，不因图片比例跳动；
+   ② 标题两行截断 + 副标题占位，保证同排卡片高度一致；
+   ③ 价格是唯一的视觉重音，购物车按钮降为次级操作。 */
 .xl-card {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 0;
-  border-radius: 0;
-  background: var(--xl-fog);
-  transition: background 0.2s ease;
+  border: 1px solid var(--xl-line);
+  border-radius: 18px;
+  background: #fff;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
 .xl-card:hover {
-  border-color: transparent;
-  background: #ececec;
-  box-shadow: none;
-  transform: none;
+  border-color: #d6e2f7;
+  background: #fff;
+  box-shadow: 0 14px 36px rgba(24, 44, 74, 0.07);
+  transform: translateY(-2px);
 }
 
 .xl-card-media {
-  order: 2;
-  aspect-ratio: 1.2;
-  margin-top: auto;
-  background: transparent;
+  order: 0;
+  position: relative;
+  display: block;
+  aspect-ratio: 4 / 3;
+  margin: 0;
+  overflow: hidden;
+  background: #f4f6f9;
 }
 
 .xl-card-media img {
-  padding: 0 16px 16px;
-  transition: transform 0.35s ease;
+  width: 100%;
+  height: 100%;
+  padding: 18px;
+  object-fit: contain;
+  transition: transform 0.4s ease;
 }
 
 .xl-card:hover .xl-card-media img {
-  transform: scale(1.02);
+  transform: scale(1.03);
 }
 
 .xl-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   order: 1;
-  padding: 22px 22px 8px;
+  padding: 16px 18px 18px;
 }
 
 .xl-card-kicker {
   margin-bottom: 6px;
   color: var(--xl-muted);
-  font-size: 12px;
-  letter-spacing: 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
 }
 
 .xl-card-title {
+  display: -webkit-box;
+  overflow: hidden;
   min-height: 44px;
   color: var(--xl-ink);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: -0.02em;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .xl-card-title a:hover {
@@ -6061,28 +6044,34 @@ h3 {
 }
 
 .xl-card-sub {
-  margin-top: 6px;
+  overflow: hidden;
+  min-height: 18px;
+  margin-top: 4px;
   color: var(--xl-muted);
-  font-size: 13px;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .xl-card-meta {
-  gap: 12px;
-  margin-top: 10px;
-  font-size: 12px;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 11.5px;
 }
 
 .xl-card-foot {
-  padding-top: 12px;
+  align-items: center;
+  margin-top: auto;
+  padding-top: 14px;
 }
 
 .xl-add-btn {
-  padding: 8px 16px;
+  padding: 8px 14px;
   border-radius: 999px;
   background: var(--xl-tint);
   color: var(--xl-blue);
-  font-size: 13px;
-  font-weight: 400;
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 .xl-add-btn:hover {
@@ -6090,17 +6079,25 @@ h3 {
   color: #fff;
 }
 
+/* 促销角标放右上角：左上角是渲染图自带的 XINGLAN 水印，压在它上面会打架。 */
 .xl-card-badge,
 .xl-card-soldout {
-  border-radius: 0;
-  background: rgba(38, 38, 38, 0.86);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(23, 35, 47, 0.86);
   color: #fff;
   font-size: 11px;
   font-weight: 500;
 }
 
 .xl-card-badge {
-  color: #ffb27a;
+  top: 12px;
+  right: 12px;
+  left: auto;
+}
+
+.xl-card-badge {
+  color: #fff;
 }
 
 /* ---------- 列表页：白底、细线、方角 ---------- */
@@ -6599,7 +6596,7 @@ h3 {
   }
 
   .xl-split-section {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 40px;
   }
 
@@ -6629,9 +6626,10 @@ h3 {
     padding: 32px 24px;
   }
 
+  /* 移动端隐藏横幅右侧的渲染图：绝对定位的负 right 会撑出横向滚动条，
+     整页可以左右拖动，导航看起来像被截断。文字版横幅在窄屏反而更清楚。 */
   .xl-hero-art {
-    right: -18px;
-    width: 58%;
+    display: none;
   }
 
   .xl-hero-side {
@@ -6640,13 +6638,51 @@ h3 {
 
   .xl-category-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 
-  .xl-flash-grid,
+  /* 手机端商品卡保持两列（一列太浪费纵向空间），并收紧内边距与字号。 */
   .xl-product-grid,
   .xl-product-grid-3,
   .xl-product-grid-4 {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .xl-card-media img {
+    padding: 10px;
+  }
+
+  .xl-card-body {
+    padding: 12px 12px 14px;
+  }
+
+  .xl-card-kicker {
+    font-size: 10px;
+  }
+
+  .xl-card-title {
+    min-height: 40px;
+    font-size: 13.5px;
+  }
+
+  .xl-card-sub {
+    display: none;
+  }
+
+  .xl-card-foot {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 10px;
+  }
+
+  .xl-price strong {
+    font-size: 17px;
+  }
+
+  .xl-add-btn {
+    padding: 6px 10px;
+    font-size: 11.5px;
   }
 
   .xl-section-head h2,
@@ -6665,10 +6701,8 @@ img[src*="/api/shop/render/"] {
   mix-blend-mode: multiply;
 }
 
-/* 商品卡角标不再压在渲染图上，标签信息由上方 kicker 承担。 */
-.xl-card-badge {
-  display: none;
-}
+/* 商品卡角标只保留真实促销标签（折扣 / 营销词），没有标签时不渲染，
+   见 ProductCard.badge()：不再给每张卡挂「自营」制造噪音。 */
 
 /* DJI 门店页的画廊标签放在右上角，不遮挡产品渲染。 */
 .xl-gallery-tag {

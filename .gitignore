@@ -82,3 +82,6 @@ secrets.yaml
 models/**/*.bin
 models/**/*.safetensors
 models/**/*.pt
+
+# Claude Code 定时任务与本地配置，不入库
+.claude/

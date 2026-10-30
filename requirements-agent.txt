@@ -1,0 +1,32 @@
+# Agent 编排层依赖（P10 / docs/31）。
+# 先装 requirements.txt，再装本文件：
+#   /Users/fengjiabin/.workbuddy/binaries/python/envs/tclkb/bin/python3 \
+#       -m pip install -r requirements-agent.txt
+#
+# 为什么锁定精确版本：LangGraph 1.x 仍在小版本间调整 API（节点签名、
+# 事件名、interrupt 语义）。锁死补丁号，避免「今天能跑、明天起不来」。
+# 升级流程：单独提一个改动，跑 scripts/agent_check_model.py 与
+# scripts/check_all.sh，两条都过再合并。
+langgraph==1.2.18
+langchain-core==1.7.3
+langchain-openai==1.7.3
+langgraph-checkpoint==4.3.1
+langgraph-checkpoint-postgres==3.2.0
+langgraph-prebuilt==1.1.1
+psycopg-pool==3.3.3
+# 以下为上述包的运行时依赖，显式钉住以便复现环境：
+langsmith==0.14.16
+langgraph-sdk==0.4.10
+langchain-protocol==0.0.20
+ormsgpack==1.13.0
+orjson==3.13.0
+tiktoken==0.14.0
+uuid-utils==0.19.0
+xxhash==4.0.2
+zstandard==0.25.0
+tenacity==9.2.1
+jsonpatch==1.38
+requests-toolbelt==1.0.0
+distro==1.9.0
+httpx==0.28.1
+httpcore==1.0.9
