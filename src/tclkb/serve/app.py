@@ -95,9 +95,19 @@ def create_app() -> FastAPI:
         except Exception as e:  # noqa: BLE001
             print(f"[warn] 预热失败：{e}")
         get_manager().start()
+        # 会话收口：启动时清一次过期会话，再挂每日 03:00 的轻量调度。
+        # 清理失败只告警，不能阻塞服务启动。
+        from ..shop.cleanup import cleanup_sessions, start_scheduler
+        try:
+            cleanup_sessions()
+        except Exception as e:  # noqa: BLE001
+            print(f"[warn] 会话清理失败：{e}")
+        start_scheduler()
 
     @app.on_event("shutdown")
     def _stop_imports() -> None:
+        from ..shop.cleanup import stop_scheduler
+        stop_scheduler()
         get_manager().stop()
         get_model_store().stop()
 
