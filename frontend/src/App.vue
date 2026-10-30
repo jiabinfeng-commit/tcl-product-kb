@@ -1,6 +1,7 @@
 <script setup>
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import AgentWidget from './components/AgentWidget.vue'
 import { shopApi } from './api'
 import { cartCount, refreshCart, resetShopData } from './demoStore'
 import { authUser, clearAuth, isLoggedIn } from './identity'
@@ -10,6 +11,12 @@ const router = useRouter()
 const main = ref(null)
 const keyword = ref('')
 const accountOpen = ref(false)
+
+/**
+ * 页脚「售后服务」的深链：保持当前页面，只加上 ?panel=1。
+ * 只跳到 /aftersales 会让用户离开正在看的商品；打开抽屉才是电商站的常规做法。
+ */
+const agentPanelLink = computed(() => ({ query: { ...route.query, panel: '1' } }))
 
 /**
  * 搜索：把关键词带到分类页，由分类页统一请求与分页。
@@ -188,8 +195,6 @@ watch(
         <RouterLink to="/category/refrigerator" active-class="is-active">冰箱</RouterLink>
         <RouterLink to="/category/washer" active-class="is-active">洗衣机</RouterLink>
         <RouterLink to="/category/monitor" active-class="is-active">显示器</RouterLink>
-        <RouterLink to="/guide" active-class="is-active">智能导购</RouterLink>
-        <RouterLink to="/aftersales" active-class="is-active">售后服务</RouterLink>
       </div>
     </nav>
   </header>
@@ -220,10 +225,14 @@ watch(
           <RouterLink to="/orders">我的订单</RouterLink>
           <RouterLink to="/account">个人中心</RouterLink>
           <RouterLink to="/stores">门店与体验</RouterLink>
-          <RouterLink to="/aftersales">售后服务</RouterLink>
+          <!-- 页脚售后入口直接唤起右下角客服抽屉，不打断当前浏览 -->
+          <RouterLink :to="agentPanelLink">售后服务</RouterLink>
         </nav>
       </div>
       <p class="xl-footer-bottom">© 2026 星澜家居科技有限公司 · 沪ICP备 2026000000 号</p>
     </div>
   </footer>
+
+  <!-- 智能客服悬浮入口：全站常驻（全屏对话页自身会隐藏） -->
+  <AgentWidget />
 </template>

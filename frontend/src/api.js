@@ -223,6 +223,80 @@ export const shopApi = {
     get('/admin/leads', { city, limit, offset }),
 }
 
+// ---- P10 智能客服（SSE） ----
+// 为什么单独一组而不是塞进 shopApi：这三个接口返回流，错误处理方式
+// 与普通 JSON 请求完全不同（不能先 await json()），混在一起容易误用。
+export const agentApi = {
+  /** 新建会话：返回 {session_id, thread_id, greeting, messages} */
+  createSession: () => post('/agent/sessions', {}),
+  /** 读取会话投影，用于刷新页面后恢复对话 */
+  session: (sessionId) => get(`/agent/sessions/${sessionId}`),
+  /**
+   * 发一条消息并按 SSE 逐条回调。
+   * 参数：
+   *   sessionId  会话 id
+   *   message    用户原话
+   *   onEvent    (eventName, payload) => void
+   * 例外：网络断了会抛错；HTTP 非 2xx 会把后端 detail 抛成中文 Error。
+   */
+  sendMessage: async (sessionId, message, onEvent) => {
+    let response
+    try {
+      response = await fetch(`${API_BASE}/agent/sessions/${sessionId}/messages`, {
+        method: 'POST',
+        headers: {
+          Accept: 'text/event-stream',
+          'Content-Type': 'application/json',
+          ...identityHeaders(),
+          ...cartTokenHeaders(),
+        },
+        body: JSON.stringify({ message }),
+      })
+    } catch {
+      throw new Error('无法连接商城服务，请确认后端已启动')
+    }
+    if (!response.ok || !response.body) {
+      let detail = ''
+      try {
+        detail = (await response.json()).detail || ''
+      } catch {
+        detail = ''
+      }
+      throw new Error(detail || `请求失败（HTTP ${response.status}）`)
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      // SSE 以空行分帧；不完整的尾帧留在 buffer 里等下一次
+      let index = buffer.indexOf('\n\n')
+      while (index >= 0) {
+        const raw = buffer.slice(0, index)
+        buffer = buffer.slice(index + 2)
+        let name = ''
+        let data = ''
+        for (const line of raw.split('\n')) {
+          if (line.startsWith('event: ')) name = line.slice(7).trim()
+          else if (line.startsWith('data: ')) data += line.slice(6)
+        }
+        if (name) {
+          let payload = {}
+          try {
+            payload = data ? JSON.parse(data) : {}
+          } catch {
+            payload = {}
+          }
+          onEvent(name, payload)
+        }
+        index = buffer.indexOf('\n\n')
+      }
+    }
+  },
+}
+
 // 人民币价格格式化：整数元、千分位，例如 ¥4,999
 const priceFormat = new Intl.NumberFormat('zh-CN', {
   style: 'currency',

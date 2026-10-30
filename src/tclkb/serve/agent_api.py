@@ -20,7 +20,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..agent import events as agent_events
-from ..agent.runtime import get_runtime
+from ..agent.runtime import GREETING, get_runtime
 from .shop_api import current_user_id
 
 router = APIRouter(prefix="/api/shop/agent", tags=["agent"])
@@ -60,11 +60,15 @@ def create_agent_session(user_id: str = Depends(current_user_id)) -> dict:
 @router.get("/sessions/{session_id}")
 def read_agent_session(session_id: str,
                        user_id: str = Depends(current_user_id)) -> dict:
-    """读取会话投影（消息 + 依据）；不属于当前身份一律 404，不泄露存在性。"""
+    """读取会话投影（消息 + 依据）；不属于当前身份一律 404，不泄露存在性。
+
+    一并返回欢迎语：刷新页面后如果后端还没有任何消息（刚建的会话），
+    前端用它补第一条气泡，否则对话区会是一片空白。
+    """
     found = _runtime().get_session(session_id, user_id)
     if found is None:
         raise HTTPException(404, "未找到这个会话")
-    return found
+    return {**found, "greeting": GREETING}
 
 
 @router.post("/sessions/{session_id}/messages")

@@ -9,8 +9,10 @@ import OrderDetailPage from './pages/OrderDetailPage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import RegisterPage from './pages/RegisterPage.vue'
 import AccountPage from './pages/AccountPage.vue'
-import GuidePage from './pages/GuidePage.vue'
-import AftersalesPage from './pages/AftersalesPage.vue'
+// P10：导购与售后合并为同一个智能客服（全屏页），对话逻辑与右下角抽屉共用。
+// 旧的 GuidePage / AftersalesPage 仍保留在 pages 下（旧接口继续可用），
+// 但不再挂到路由上，避免出现两套入口、两套状态。
+import AgentPage from './pages/AgentPage.vue'
 import StoresPage from './pages/StoresPage.vue'
 import AdminLeadsPage from './pages/AdminLeadsPage.vue'
 import NotFoundPage from './pages/NotFoundPage.vue'
@@ -23,8 +25,9 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     { path: '/', name: 'home', component: HomePage },
-    { path: '/guide', name: 'guide', component: GuidePage },
-    { path: '/aftersales', name: 'aftersales', component: AftersalesPage },
+    // 两个旧路径都指向智能客服全屏页；meta.agent 让悬浮入口在这些页面隐藏。
+    { path: '/guide', name: 'guide', component: AgentPage, meta: { agent: true } },
+    { path: '/aftersales', name: 'aftersales', component: AgentPage, meta: { agent: true } },
     { path: '/stores', name: 'stores', component: StoresPage },
     { path: '/admin/leads', name: 'admin-leads', component: AdminLeadsPage },
     { path: '/category/:id?', name: 'category', component: CategoryPage },
