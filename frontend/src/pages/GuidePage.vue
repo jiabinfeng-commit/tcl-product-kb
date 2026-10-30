@@ -1,18 +1,26 @@
 <script setup>
-// 导购页：输入一句话 → POST /api/shop/guide → 展示回复、候选、出处与工具调用轨迹。
-// 页面只负责展示，不理解需求、不拼参数：约束解析和事实装配都在后端。
-import { computed, ref } from 'vue'
+// 导购页（P3-C）：多轮对话 + 单轮结果卡片。
+// 页面只负责展示：约束解析、状态继承、筛选与事实装配全部在后端。
+// 会话 id 存在 sessionStorage，刷新页面会从 /sessions/{id} 恢复文字记录。
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { formatPrice, mediaUrl, shopApi } from '../api'
 import { addToCart } from '../demoStore'
 
-const message = ref('')          // 用户输入的原话
-const result = ref(null)         // 后端返回的完整导购结果
-const loading = ref(false)       // 请求进行中
-const error = ref('')            // 请求失败时的中文提示
+// 当前标签页的会话 id。用 sessionStorage 而不是 localStorage：
+// 新开标签页就是一段新对话，不会两处同时改同一份状态。
+const SESSION_KEY = 'tclshop.session.v1'
+
+const message = ref('')           // 输入框内容
+const result = ref(null)          // 本轮完整结果（候选/原文/轨迹/追问）
+const transcript = ref([])        // 对话文字记录：[{role, content}]
+const loading = ref(false)        // 请求进行中
+const error = ref('')             // 请求失败提示
+const sessionId = ref('')         // 后端会话 id
+const chatLog = ref(null)         // 对话容器，用于自动滚到底部
 const extractorMode = ref('rule') // 'rule' 规则抽取 / 'llm' 模型抽取（失败回退规则）
-const addedId = ref(null)        // 刚加入购物车的 sku_id，用于按钮短暂反馈
-let addedTimer = null            // 反馈文案的定时器，重复点击时先清掉
+const addedId = ref(null)         // 刚加入购物车的 sku_id，用于按钮短暂反馈
+let addedTimer = null             // 反馈文案的定时器，重复点击时先清掉
 
 // 空态示例：覆盖四个品类+典型约束，点击即发送
 const examples = [
@@ -45,20 +53,105 @@ const constraintChips = computed(() => {
   return chips
 })
 
-/** 提交导购请求：空输入或请求进行中直接忽略，避免重复点击。 */
-async function submit() {
-  const text = message.value.trim()
-  if (!text || loading.value) return
+// 结构化追问：{topic, question, options:[{label,value}]}
+const clarification = computed(() => result.value?.clarification || null)
+
+// 会话进度：第几轮、已追问几次（最多 2 次，由后端保证）
+const sessionMeta = computed(() => result.value?.session || null)
+
+/** 把对话容器滚到底部，让最新消息可见。 */
+function scrollToBottom() {
+  nextTick(() => {
+    if (chatLog.value) chatLog.value.scrollTop = chatLog.value.scrollHeight
+  })
+}
+
+/** 把后端消息数组转成页面气泡；工具消息不进对话记录。 */
+function toTranscript(messages) {
+  return (messages || [])
+    .filter((item) => item.role === 'user' || item.role === 'assistant')
+    .map((item) => ({ role: item.role, content: item.content }))
+}
+
+/** 懒创建会话：第一次发送才建，避免用户只是打开页面就留下一堆空会话。 */
+async function ensureSession() {
+  if (sessionId.value) return
+  const created = await shopApi.createSession()
+  sessionId.value = created.session_id
+  window.sessionStorage.setItem(SESSION_KEY, sessionId.value)
+  transcript.value = toTranscript(created.messages)
+  scrollToBottom()
+}
+
+/** 恢复当前标签页的会话；会话不存在（删库/换环境）时静默重来。 */
+async function restoreSession() {
+  const saved = window.sessionStorage.getItem(SESSION_KEY)
+  if (!saved) return
+  try {
+    const found = await shopApi.session(saved)
+    sessionId.value = saved
+    transcript.value = toTranscript(found.messages)
+    scrollToBottom()
+  } catch {
+    window.sessionStorage.removeItem(SESSION_KEY)
+  }
+}
+
+onMounted(restoreSession)
+
+/**
+ * 发送一句话：先确保有会话，再追加用户气泡、请求后端、追加助手气泡。
+ * 失败时把刚推入的用户气泡撤回，避免对话记录和真实状态对不上。
+ */
+async function send(text) {
+  const value = (text ?? message.value).trim()
+  if (!value || loading.value) return
   loading.value = true
   error.value = ''
   try {
-    result.value = await shopApi.guide(text, 3, extractorMode.value)
+    await ensureSession()
+    transcript.value.push({ role: 'user', content: value })
+    message.value = ''
+    scrollToBottom()
+    const reply = await shopApi.sessionMessage(
+      sessionId.value, value, 3, extractorMode.value,
+    )
+    result.value = reply
+    transcript.value.push({ role: 'assistant', content: reply.reply })
+    scrollToBottom()
   } catch (err) {
     error.value = err.message
-    result.value = null
+    if (transcript.value.at(-1)?.role === 'user') transcript.value.pop()
   } finally {
     loading.value = false
   }
+}
+
+/** 表单提交（Enter 或按钮）。 */
+function submit() {
+  send()
+}
+
+/** 点击示例：填入输入框并立即发送。 */
+function useExample(text) {
+  message.value = text
+  send(text)
+}
+
+/** 点击追问选项：把选项 value 当作用户原话发回去，走同一套解析。 */
+function useOption(option) {
+  send(option.value)
+}
+
+/** 开一段新对话：清掉本地会话 id、记录和本轮结果，立即建新会话。 */
+function resetSession() {
+  sessionId.value = ''
+  window.sessionStorage.removeItem(SESSION_KEY)
+  transcript.value = []
+  result.value = null
+  error.value = ''
+  message.value = ''
+  ensureSession().catch((err) => { error.value = err.message })
 }
 
 // 工具名 → 中文说明，用于「本次依据」面板
@@ -109,12 +202,6 @@ function traceResult(entry) {
   return '—'
 }
 
-/** 点击示例：填入输入框并立即提交。 */
-function useExample(text) {
-  message.value = text
-  submit()
-}
-
 /** 加入购物车：缺货不可加；成功后在按钮上显示 1.8 秒「已加入」。 */
 function add(candidate) {
   if (!candidate.stock.in_stock) return
@@ -131,14 +218,39 @@ function add(candidate) {
   <div class="page section-shell guide-page">
     <header class="page-head">
       <div>
-        <p class="eyebrow">导购 Agent · 演示</p>
+        <p class="eyebrow">导购 Agent · 多轮演示</p>
         <h1>先说需求，再给有依据的候选</h1>
         <p class="page-lead">
           系统只从在售商品和说明书参数里找答案。每条推荐都带参数出处；
           参数没收录就标注「暂未收录」，没有候选就如实说明，不编造。
+          一轮没问全的信息，可以下一轮接着补。
         </p>
       </div>
+      <div class="session-bar">
+        <span v-if="sessionMeta" class="session-meta">
+          第 {{ sessionMeta.turn }} 轮 · 已追问 {{ sessionMeta.asked.length }}/2
+        </span>
+        <button type="button" class="btn-ghost btn-small" @click="resetSession">新会话</button>
+      </div>
     </header>
+
+    <section
+      v-if="transcript.length"
+      ref="chatLog"
+      class="chat-log"
+      aria-label="对话记录"
+      aria-live="polite"
+    >
+      <article
+        v-for="(entry, index) in transcript"
+        :key="index"
+        class="chat-msg"
+        :class="entry.role === 'user' ? 'is-user' : 'is-assistant'"
+      >
+        <span class="chat-role">{{ entry.role === 'user' ? '你' : '导购' }}</span>
+        <p class="chat-bubble">{{ entry.content }}</p>
+      </article>
+    </section>
 
     <form class="guide-form" @submit.prevent="submit">
       <label for="guide-input" class="sr-only">描述你的需求</label>
@@ -172,12 +284,12 @@ function add(candidate) {
           </span>
         </div>
         <button type="submit" class="btn" :disabled="loading || !message.trim()">
-          {{ loading ? '正在筛选…' : '开始导购' }}
+          {{ loading ? '正在筛选…' : '继续导购' }}
         </button>
       </div>
     </form>
 
-    <div v-if="!result && !loading" class="example-row" aria-label="示例问题">
+    <div v-if="transcript.length <= 1 && !loading" class="example-row" aria-label="示例问题">
       <span class="example-label">试试：</span>
       <button
         v-for="example in examples"
@@ -193,7 +305,7 @@ function add(candidate) {
     <p v-if="loading" class="state-note">正在读参数、查资料、核对出处…</p>
     <p v-else-if="error" class="state-note is-error">{{ error }}</p>
 
-    <template v-else-if="result">
+    <template v-if="result">
       <section class="guide-answer" aria-live="polite">
         <div class="guide-answer-head">
           <div class="mode-chips">
@@ -212,15 +324,28 @@ function add(candidate) {
             >模型失败 · 已回退规则</span>
           </div>
           <span v-if="result.constraints" class="guide-answer-meta">
-            已识别 {{ constraintChips.length }} 个条件
+            本轮累计 {{ constraintChips.length }} 个条件
           </span>
         </div>
-        <p class="guide-reply">{{ result.reply }}</p>
         <div v-if="constraintChips.length" class="constraint-row">
           <span v-for="chip in constraintChips" :key="chip" class="constraint-chip">{{ chip }}</span>
         </div>
 
-        <template v-if="result.refused">
+        <div v-if="clarification" class="clarify-box">
+          <p class="clarify-question">{{ clarification.question }}</p>
+          <div class="clarify-options">
+            <button
+              v-for="option in clarification.options"
+              :key="option.value"
+              type="button"
+              class="clarify-chip"
+              :disabled="loading"
+              @click="useOption(option)"
+            >{{ option.label }}</button>
+          </div>
+        </div>
+
+        <template v-if="result.refused && !clarification">
           <div v-if="result.relaxations?.length" class="relax-box">
             <p class="relax-title">可以这样放宽：</p>
             <ul>
@@ -229,7 +354,9 @@ function add(candidate) {
           </div>
           <p v-if="result.next_question" class="next-question">{{ result.next_question }}</p>
         </template>
-        <p v-else-if="result.next_question" class="next-question">{{ result.next_question }}</p>
+        <p v-else-if="result.next_question && !clarification" class="next-question">
+          {{ result.next_question }}
+        </p>
       </section>
 
       <section v-if="result.mode === 'knowledge' && result.sources?.length" class="knowledge-block">
@@ -345,7 +472,8 @@ function add(candidate) {
 
       <p class="fine-print">
         价格、库存与促销为演示数据；参数来自产品资料并保留页码出处。
-        导购当前只理解品类、预算、尺寸/容量/匹数/公斤、能效与「只看有货」。
+        多轮只继承你明确说过的条件，最多追问 2 轮；当前理解品类、预算、
+        尺寸/容量/匹数/公斤、能效与「只看有货」。
       </p>
     </template>
   </div>

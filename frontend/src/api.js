@@ -89,6 +89,17 @@ export const shopApi = {
   /** 说明书原文检索：返回片段与出处，不做生成式改写 */
   knowledge: (query, categoryId = '', topK = 3) =>
     post('/knowledge', { query, category_id: categoryId, top_k: topK }),
+
+  /** 新建多轮会话：返回 session_id、初始状态与欢迎语 */
+  createSession: () => post('/sessions', {}),
+  /** 读取会话与最近消息，用于刷新页面后恢复对话 */
+  session: (sessionId) => request(`/sessions/${sessionId}`),
+  /**
+   * 推进一轮多轮导购。
+   * 后端会继承上一轮约束，并可能返回 clarification（结构化追问）。
+   */
+  sessionMessage: (sessionId, message, limit = 3, extractor = 'rule') =>
+    post(`/sessions/${sessionId}/messages`, { message, limit, extractor }),
 }
 
 // 人民币价格格式化：整数元、千分位，例如 ¥4,999

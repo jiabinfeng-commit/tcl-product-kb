@@ -109,6 +109,15 @@ class Slot:
         return {"kind": self.kind, "value": self.value, "raw": self.raw,
                 "label": self.label or SLOT_LABELS.get(self.kind, self.kind)}
 
+    @classmethod
+    def from_dict(cls, data: dict) -> "Slot":
+        """从会话状态里的 JSON 还原槽位（P3-C 多轮合并要用）。
+
+        label 允许缺失：老状态里可能只存了 kind/value，构造时由 __post_init__ 补齐。
+        """
+        return cls(kind=str(data["kind"]), value=float(data["value"]),
+                   raw=str(data.get("raw") or ""), label=str(data.get("label") or ""))
+
 
 @dataclass
 class Constraints:
@@ -150,6 +159,27 @@ class Constraints:
             "in_stock": self.in_stock,
             "ambiguous_categories": self.ambiguous_categories,
         }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Constraints":
+        """从会话状态 JSON 还原约束（P3-C）。
+
+        与 ``to_dict`` 互为逆操作；slot 逐个走 Slot.from_dict。
+        注意 to_dict 把预算包了一层 {min,max,raw,is_mock}，这里按同样结构解包。
+        """
+        budget = data.get("budget") or {}
+        return cls(
+            message=str(data.get("message") or ""),
+            category=data.get("category"),
+            category_name=data.get("category_name"),
+            budget_min=budget.get("min"),
+            budget_max=budget.get("max"),
+            budget_raw=str(budget.get("raw") or ""),
+            slots=[Slot.from_dict(slot) for slot in data.get("slots") or []],
+            energy_level=data.get("energy_level"),
+            in_stock=bool(data.get("in_stock")),
+            ambiguous_categories=list(data.get("ambiguous_categories") or []),
+        )
 
     def summary(self) -> str:
         """把约束拼成一句中文，例如「冰箱、预算 ≤ ¥3000、容量 300 L」。
@@ -845,19 +875,50 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
                           "fallback": False, "reason": ""},
         }
 
+    constraints, meta = extract(message, extractor)
+    return respond(constraints, message, limit, meta)
+
+
+def extract(message: str, extractor: str = "rule") -> tuple[Constraints, dict]:
+    """按指定方式抽取约束，返回 (约束, 来源元信息)。
+
+    三种方式：
+        rule    纯规则，零网络，回归可逐字段核对（默认）；
+        llm     模型优先，任何失败回退规则；
+        replay  回放录制结果，只供测试，不联网。
+
+    P3-C 会话层复用这个入口，保证单轮与多轮使用同一套抽取和回退逻辑。
+    未知方式抛 ValueError，由 HTTP 层转成 400。
+    """
+    if extractor not in {"rule", "llm", "replay"}:
+        raise ValueError(f"未知抽取方式：{extractor}")
     if extractor == "rule":
         # 确定性路径：不联网，结果可逐字段回归。
-        constraints = parse_constraints(message)
-        extractor_meta = {"source": "rule", "mode": "rule",
-                          "fallback": False, "reason": ""}
-    else:
-        # 延迟导入：extractor 依赖 guide 的 Constraints，避免模块级循环引用。
-        from . import extractor as extractor_module
-        if extractor == "replay":
-            constraints, extractor_meta = extractor_module.extract_constraints(
-                message, mode="replay")
-        else:
-            constraints, extractor_meta = extractor_module.extract_or_fallback(message)
+        return parse_constraints(message), {
+            "source": "rule", "mode": "rule", "fallback": False, "reason": ""}
+    # 延迟导入：extractor 依赖 guide 的 Constraints，避免模块级循环引用。
+    from . import extractor as extractor_module
+    if extractor == "replay":
+        return extractor_module.extract_constraints(message, mode="replay")
+    return extractor_module.extract_or_fallback(message)
+
+
+def respond(constraints: Constraints, message: str, limit: int = 3,
+            meta: dict | None = None) -> dict:
+    """用已解析好的约束跑完分流，返回统一结构。
+
+    P3-C 会话层会先把多轮约束合并成同一个 Constraints，再调用这里；
+    单轮 ``guide()`` 也走这条路径，保证多轮与单轮的推荐、拒答、
+    资料检索行为完全一致，不存在两套规则。
+
+    参数：
+        constraints  已合并/已抽取的硬约束；
+        message      本轮用户原话（资料检索和回复文案要用）；
+        limit        最多返回几个候选，内部再夹到 1–6；
+        meta         抽取来源（rule / llm / replay），缺省按规则标注。
+    """
+    meta = meta or {"source": "rule", "mode": "rule",
+                    "fallback": False, "reason": ""}
     # 分流 1：故障/说明书类问题走资料检索，不做商品筛选，也不生成结论。
     if any(marker in message for marker in KNOWLEDGE_QUERY_MARKERS):
         started = time.perf_counter()
@@ -876,7 +937,7 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
             "next_question": "" if not result["refused"] else "可以补充具体型号或故障现象再问。",
             "relaxations": [],
             "trace": trace,
-            "extractor": extractor_meta,
+            "extractor": meta,
             "notice": "原文检索，未做生成式改写",
         }
     # 分流 2：同时提到多个品类 → 请用户二选一，不猜。
@@ -888,7 +949,7 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
             "reply": f"你提到了多个品类：{'、'.join(constraints.ambiguous_categories)}。"
                      "一次先看一个品类，推荐会更准确。",
             "next_question": "这次先看哪一个品类？",
-            "relaxations": [], "trace": [], "extractor": extractor_meta,
+            "relaxations": [], "trace": [], "extractor": meta,
             "notice": store.DEMO_NOTICE,
         }
     # 分流 3：一个品类都没识别出来 → 追问品类，不返回全站商品。
@@ -899,7 +960,7 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
             "refused": True,
             "reply": "我还没判断出你想看哪类家电。可以告诉我「电视 / 冰箱 / 空调 / 洗衣机 / 显示器」。",
             "next_question": "你想看哪类家电？",
-            "relaxations": [], "trace": [], "extractor": extractor_meta,
+            "relaxations": [], "trace": [], "extractor": meta,
             "notice": store.DEMO_NOTICE,
         }
 
@@ -929,7 +990,7 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
             "next_question": "要放宽哪个条件再试一次？",
             "relaxations": _relaxations(constraints, total_in_category),
             "trace": trace,
-            "extractor": extractor_meta,
+            "extractor": meta,
             "notice": store.DEMO_NOTICE,
         }
 
@@ -950,6 +1011,6 @@ def guide(message: str, limit: int = 3, extractor: str = "rule") -> dict:
         "next_question": next_question,
         "relaxations": [],
         "trace": trace,
-        "extractor": extractor_meta,
+        "extractor": meta,
         "notice": store.DEMO_NOTICE,
     }

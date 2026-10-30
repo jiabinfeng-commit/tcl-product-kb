@@ -206,8 +206,13 @@ class ShopPhase1Checks(unittest.TestCase):
         self.assertEqual(client.post("/api/shop/products").status_code, 405)
         self.assertEqual(client.delete("/api/shop/products/1").status_code, 405)
         after = {t: db_rows(f"SELECT count(*) FROM {t}")[0][0] for t in before}
+        # 只读接口不得写任何商业表/会话表。
         self.assertEqual(before, after)
-        self.assertTrue(all(count == 0 for count in after.values()))
+        # conv_session / conv_message 自 P3-C 起有合法写入（多轮会话），
+        # 不再要求全局为空；其余写入表在 P5/P6/P7 接入前仍应为空。
+        self.assertTrue(all(after[t] == 0 for t in (
+            "shop_cart", "shop_cart_item", "shop_order", "shop_order_item",
+            "shop_lead", "svc_order", "crm_profile", "crm_device")))
 
     def test_08_categories_and_stats(self):
         client = self._client

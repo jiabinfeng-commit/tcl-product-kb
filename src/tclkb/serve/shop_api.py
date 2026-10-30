@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..shop import guide, knowledge, store, toolkit
+from ..shop import guide, knowledge, session, store, toolkit
 
 router = APIRouter(prefix="/api/shop", tags=["shop"])
 
@@ -124,6 +124,59 @@ def knowledge_api(body: KnowledgeIn) -> dict:
     sources = knowledge.search_docs(body.query, body.category_id, body.top_k)
     return {"query": body.query, "sources": sources, "total": len(sources),
             "notice": "原文检索，未做生成式改写"}
+
+
+# ------------------------------------------------------------
+# P3-C 多轮会话
+# ------------------------------------------------------------
+
+class SessionMessageIn(BaseModel):
+    """会话单轮入参。
+
+    message    本轮用户原话，1–500 字；
+    limit      本轮最多返回几个候选，1–6；
+    extractor  抽取器：rule（默认）/ llm（模型优先、失败回退规则）。
+               不开放 replay：回放只供离线回归，避免把测试夹具暴露给线上入口。
+    """
+
+    message: str = Field(..., min_length=1, max_length=500)
+    limit: int = Field(3, ge=1, le=6)
+    extractor: Literal["rule", "llm"] = "rule"
+
+
+@router.post("/sessions", status_code=201)
+def create_session_api() -> dict:
+    """新建导购会话，返回 session_id、初始状态与欢迎语。
+
+    当前没有登录体系，会话使用固定的演示用户；接入登录后由鉴权层替换。
+    """
+    return session.create_session()
+
+
+@router.get("/sessions/{session_id}")
+def get_session_api(session_id: str) -> dict:
+    """读取会话与最近消息，用于刷新页面后恢复对话。"""
+    found = session.get_session(session_id)
+    if found is None:
+        raise HTTPException(404, "未找到这个会话")
+    return found
+
+
+@router.post("/sessions/{session_id}/messages")
+def session_message_api(session_id: str, body: SessionMessageIn) -> dict:
+    """推进一轮多轮导购：继承上一轮约束 → 筛选/检索 → 结构化追问。
+
+    message 为空时 Pydantic 直接 422；会话不存在 404；未知抽取器 400。
+    """
+    try:
+        result = session.handle_message(session_id, body.message,
+                                        limit=body.limit,
+                                        extractor=body.extractor)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if result is None:
+        raise HTTPException(404, "未找到这个会话")
+    return result
 
 
 @router.post("/compare")

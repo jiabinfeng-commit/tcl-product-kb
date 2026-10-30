@@ -1913,3 +1913,122 @@ code {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* ------------------------------------------------------------
+ * P3-C 多轮导购：对话记录与结构化追问
+ * ------------------------------------------------------------ */
+
+/* 标题右侧的会话工具区：轮次说明 + 新会话按钮 */
+.session-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.session-meta {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* 对话容器：固定最大高度，超出滚动，避免长对话把输入框推出屏幕 */
+.chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 420px;
+  margin-bottom: 18px;
+  padding: 16px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #fbfcfe;
+}
+
+/* 单条消息：用户靠右、助手靠左，靠 align-self 控制 */
+.chat-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 82%;
+}
+
+.chat-msg.is-user {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.chat-msg.is-assistant {
+  align-self: flex-start;
+}
+
+.chat-role {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* 气泡本身只负责排版；出处链接仍在下方结果卡片里，不塞进气泡 */
+.chat-bubble {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--white);
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.chat-msg.is-user .chat-bubble {
+  border-color: #c9dcfa;
+  background: #eaf1fd;
+}
+
+/* 结构化追问：选项式提问，点击后走和手输相同的解析路径 */
+.clarify-box {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid #c9dcfa;
+  border-radius: 12px;
+  background: #f5f9ff;
+}
+
+.clarify-question {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.clarify-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.clarify-chip {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.clarify-chip:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.clarify-chip:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.clarify-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
