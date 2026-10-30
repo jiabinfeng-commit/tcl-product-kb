@@ -18,7 +18,7 @@ const loading = ref(false)        // 请求进行中
 const error = ref('')             // 请求失败提示
 const sessionId = ref('')         // 后端会话 id
 const chatLog = ref(null)         // 对话容器，用于自动滚到底部
-const extractorMode = ref('rule') // 'rule' 规则抽取 / 'llm' 模型抽取（失败回退规则）
+const extractorMode = ref('llm')  // 'llm' 默认走真实模型（解析需求 + 组织回复，失败回退规则）/ 'rule' 纯规则、不调用模型
 const addedId = ref(null)         // 刚加入购物车的 sku_id，用于按钮短暂反馈
 const pendingSku = ref(null)      // 加购请求进行中的 sku_id：禁用按钮防连点
 const addError = ref('')          // 加购失败文案（如 409 库存不足）
@@ -335,7 +335,7 @@ async function add(candidate) {
             >模型</button>
           </div>
           <span class="guide-hint">
-            {{ extractorMode === 'llm' ? '模型只解析需求，参数与价格仍来自数据库' : '规则抽取，不调用模型' }}
+            {{ extractorMode === 'llm' ? '模型解析需求并组织回复，型号、价格与出处仍来自数据库' : '规则抽取，不调用模型' }}
           </span>
         </div>
         <button type="submit" class="btn" :disabled="loading || !message.trim()">

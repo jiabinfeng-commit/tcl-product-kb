@@ -26,7 +26,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from . import knowledge, multi_intent, negation, scenarios, store
+from . import knowledge, multi_intent, negation, narrative, scenarios, store
 
 # 品类口语词 → 品类 id。只做「命中即认为提到」，不做优先级；
 # 同时命中多个品类会交给 parse_category 判成歧义，而不是随便挑一个。
@@ -1173,6 +1173,27 @@ def respond(constraints: Constraints, message: str, limit: int = 3,
     multi = multi_intent.analyze(message)
     if multi:
         extras.append(multi["note"])
-    if extras:
-        result["reply"] = (result.get("reply", "").rstrip() + " " + " ".join(extras)).strip()
+
+    # 生成层：只有「模型抽取成功」且进入商品推荐分支时才改写正文。
+    # 规则抽取、资料检索、歧义追问都保持模板原文，避免多一次模型调用，
+    # 也保证确定性回归用例不受网络影响。
+    composed = None
+    if (meta.get("source") == "llm"
+            and result.get("mode") == "recommend"
+            and (result.get("constraints") or {}).get("category")):
+        composed = narrative.compose_guide_reply(
+            message=message, result=result,
+            scenario=result.get("scenario"), extras=extras)
+
+    if composed:
+        # 模型正文 + 系统固定附加提示；extras 不交给模型自由发挥。
+        result["reply"] = " ".join([composed, *extras]).strip()
+        # 是否追问预算已写进正文（ask_budget），清掉模板追问避免重复。
+        result["next_question"] = ""
+        result["compose"] = "llm"
+        result["notice"] = "正文由模型基于数据库结果改写，型号、价格与出处未做改动"
+    else:
+        if extras:
+            result["reply"] = (result.get("reply", "").rstrip() + " " + " ".join(extras)).strip()
+        result["compose"] = "template"
     return result

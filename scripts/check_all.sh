@@ -2,6 +2,7 @@
 # P8 全套离线回归：按阶段串起所有确定性 check 脚本 + 两条端到端 + 前端构建。
 #
 # 只跑不依赖真实模型/云端 API 的套件；真实模型评测（step8_eval 等）需显式另行执行。
+# 生成层（narrative）用例把模型调用替换成假实现，因此同样可以离线跑。
 # 任一环节失败，脚本继续跑完其余环节，最后统一返回非零退出码。
 #
 # 用法：
@@ -51,6 +52,7 @@ run "P4 场景与身份" "$PYTHON" scripts/shop_check_phase4.py
 run "P5 交易闭环" "$PYTHON" scripts/shop_check_phase5_write.py
 run "P6 售后 Agent" "$PYTHON" scripts/shop_check_phase6.py
 run "P7 门店与留资" "$PYTHON" scripts/shop_check_phase7.py
+run "有依据生成层" "$PYTHON" scripts/shop_check_narrative.py
 run "MCP 工具服务" "$PYTHON" scripts/shop_check_mcp.py
 run "检索问答回归" "$PYTHON" scripts/step4_check_retrieval.py
 run "型号对比回归" "$PYTHON" scripts/step5_check_compare.py

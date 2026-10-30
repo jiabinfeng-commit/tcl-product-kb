@@ -288,7 +288,8 @@ async function confirmReport() {
     <!-- 排障步骤：每步带出处；kind=excerpt 时提示是原文摘录 -->
     <section v-if="steps.length" class="guide-answer" aria-live="polite">
       <div class="guide-answer-head">
-        <span class="mode-chip">说明书原文步骤</span>
+        <!-- compose=llm 表示步骤由模型从原文里挑选整理；出处仍逐条可回查 -->
+        <span class="mode-chip">{{ result?.compose === 'llm' ? '按说明书整理的自检步骤' : '说明书原文步骤' }}</span>
         <span class="guide-answer-meta">共 {{ steps.length }} 步</span>
       </div>
       <ol class="step-list">
@@ -305,6 +306,7 @@ async function confirmReport() {
               class="source-link"
             >打开原文</a>
             <span v-if="step.kind === 'excerpt'" class="step-kind">原文摘录</span>
+            <span v-else-if="step.rewritten" class="step-kind">模型改写，出处可回查</span>
           </p>
         </li>
       </ol>

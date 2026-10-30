@@ -368,13 +368,18 @@ def order_cancel_api(order_id: int, user_id: str = Depends(current_user_id)) -> 
 # ------------------------------------------------------------
 
 class AftersalesMessageIn(BaseModel):
-    """售后单轮入参：message 为用户原话，1–500 字。
+    """售后单轮入参。
+
+    message  用户原话，1–500 字；
+    mode     rule（默认）= 原文步骤；llm = 模型从原文里挑选并改写，
+             校验不过自动回退原文。红线分支不受 mode 影响，永不调模型。
 
     红线在服务层最先检查，本模型不做关键词校验——把安全判断放在
     Pydantic 里会让「哪些词算危险」散落在协议层。
     """
 
     message: str = Field(..., min_length=1, max_length=500)
+    mode: Literal["rule", "llm"] = "rule"
 
 
 class ServiceOrderIn(BaseModel):
@@ -418,10 +423,12 @@ def aftersales_message_api(session_id: str, body: AftersalesMessageIn,
     """推进一轮售后对话。
 
     执行顺序固定：红线 → 设备确认 → 检索排障 → 报修草稿。
-    红线命中时不会返回任何步骤或出处，也不会写 svc_order。
+    红线命中时不会返回任何步骤或出处，也不会写 svc_order；
+    body.mode=llm 只影响排障步骤的改写，红线判断永远先于模型调用。
     """
     try:
-        result = aftersales.handle_message(session_id, user_id, body.message)
+        result = aftersales.handle_message(session_id, user_id, body.message,
+                                           body.mode)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if result is None:

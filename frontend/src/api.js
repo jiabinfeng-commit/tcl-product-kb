@@ -188,9 +188,13 @@ export const shopApi = {
   createAftersalesSession: () => post('/aftersales/sessions', {}),
   /** 读取售后会话与最近消息，刷新页面后恢复对话 */
   aftersalesSession: (sessionId) => get(`/aftersales/sessions/${sessionId}`),
-  /** 推进一轮售后对话：红线 → 确认型号 → 排障步骤 → 报修草稿 */
-  aftersalesMessage: (sessionId, message) =>
-    post(`/aftersales/sessions/${sessionId}/messages`, { message }),
+  /**
+   * 推进一轮售后对话：红线 → 确认型号 → 排障步骤 → 报修草稿。
+   * mode：'llm'（默认，演示走真实模型整理步骤，校验不过后端自动回退原文）
+   *       / 'rule'（纯原文步骤，不调用模型）。
+   */
+  aftersalesMessage: (sessionId, message, mode = 'llm') =>
+    post(`/aftersales/sessions/${sessionId}/messages`, { message, mode }),
   /**
    * 确认报修：必须显式传 confirmed=true，否则后端 400。
    * 重复调用幂等返回同一张工单，不会重复写库。

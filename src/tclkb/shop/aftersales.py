@@ -6,6 +6,9 @@
    不走模型、不查库、不给任何自行处置建议，只给固定转人工话术。
 2. **排障不做生成式总结**：步骤只能来自说明书原文片段，每步带出处；
    检索不到就拒答，不用常识补答。
+   生成层开启时可选 ``mode="llm"``：模型只能**从检索到的原文句子里挑选并改写**，
+   不得新增部件、数值或原因；改写结果由 ``narrative`` 逐条校验，
+   任何一条不合格就整轮回退原文步骤。红线分支永远不调用模型。
 3. **报单必须用户显式确认**：对话只生成 ``ticket_draft``；
    ``svc_order`` 只能由 ``confirm_report(confirmed=True)`` 写入。
 
@@ -23,7 +26,7 @@ import secrets
 from datetime import datetime, timezone
 
 from ..storage import pg
-from . import crm, knowledge, session
+from . import crm, knowledge, narrative, session
 
 # 售后会话状态版本：字段变化时升版本并按版本读时迁移。
 STATE_VERSION = 1
@@ -577,8 +580,17 @@ def get_session(session_id: str, user_id: str) -> dict | None:
     return found
 
 
-def handle_message(session_id: str, user_id: str, message: str) -> dict | None:
+def handle_message(session_id: str, user_id: str, message: str,
+                   mode: str = "rule") -> dict | None:
     """推进一轮售后对话；会话不存在/不属于该身份返回 None。
+
+    参数：
+        session_id  售后会话 id；
+        user_id     当前身份，必须与会话属主一致；
+        message     用户原话（1–500 字，HTTP 层已校验）；
+        mode        rule = 原文步骤（默认，确定性、零网络）；
+                    llm  = 模型从原文里挑选并改写步骤，校验不过自动回退原文。
+                    红线与「已转人工」分支不看这个参数，永远不调用模型。
 
     执行顺序（顺序本身就是约束）：
         ① 红线 → ② 读会话并迁移状态 → ③ 识别设备/报修意图
@@ -633,7 +645,7 @@ def handle_message(session_id: str, user_id: str, message: str) -> dict | None:
             return {"session_id": session_id, "reply": reply, **payload,
                     "turn": state["turn"], "devices": crm.devices(user_id)}
 
-        reply, payload = _advance(cur, user_id, message, state, session_id)
+        reply, payload = _advance(cur, user_id, message, state, session_id, mode)
         state["turn"] += 1
         payload.setdefault("stage", state["stage"])
         payload.setdefault("devices", crm.devices(user_id))
@@ -643,8 +655,13 @@ def handle_message(session_id: str, user_id: str, message: str) -> dict | None:
 
 
 def _advance(cur, user_id: str, message: str, state: dict,
-             session_id: str) -> tuple[str, dict]:
+             session_id: str, mode: str = "rule") -> tuple[str, dict]:
     """非红线分支：根据当前阶段与这句话决定回复与下一状态。
+
+    参数：
+        mode  仅影响「排障步骤」这一处：rule 直接用原文句子；
+              llm 先让模型从同一批原文句子里挑选并改写，校验不过回退原文。
+              其它阶段（型号确认、报修草稿、放弃）与规则完全相同。
 
     返回 (reply, payload)。payload 会被写进 conv_message 与接口响应，
     前端据此渲染步骤、出处与报修草稿。
@@ -793,7 +810,15 @@ def _advance(cur, user_id: str, message: str, state: dict,
             "open_url": None,
         } for row in fault_rows]
 
-    steps = _steps_from_sources(sources)
+    # 步骤来源：默认逐句引用原文；mode=llm 时才让模型从同一批原文句子里
+    # 挑选并改写。narrative 会校验编号、数字、危险动作词与热线句，
+    # 任何一条不合格就返回 None，这里整体回退原文步骤——步骤永远有出处。
+    composed_steps = None
+    if mode == "llm":
+        composed_steps = narrative.compose_aftersales_steps(
+            model=state["device"]["model"], symptom=symptom_text, sources=sources)
+    steps = composed_steps or _steps_from_sources(sources)
+    compose_mode = "llm" if composed_steps else "rule"
     state["sources"] = sources
     state["steps"] = steps
 
@@ -809,7 +834,13 @@ def _advance(cur, user_id: str, message: str, state: dict,
                        "reported": state.get("reported")}
 
     state["stage"] = "asked_resolved"
-    lines = [f"型号 {state['device']['model']}，以下步骤全部来自说明书原文，每步都标了出处："]
+    if compose_mode == "llm":
+        # 改写后的步骤仍逐条绑定原文出处，话术必须如实说明「整理」而不是「原创」。
+        header = (f"型号 {state['device']['model']}，以下步骤由模型从说明书原文中"
+                  "挑选整理，每步都标了出处：")
+    else:
+        header = f"型号 {state['device']['model']}，以下步骤全部来自说明书原文，每步都标了出处："
+    lines = [header]
     for step in steps:
         page = f"第 {step['source']['page']} 页" if step["source"].get("page") else "页码未标注"
         lines.append(f"{step['index']}. {step['text']}（《{step['source'].get('doc_title') or '产品资料'}》{page}）")
@@ -819,6 +850,7 @@ def _advance(cur, user_id: str, message: str, state: dict,
     reply = "\n".join(lines)
     return reply, {"kind": "troubleshoot", "stage": "asked_resolved",
                    "sources": sources, "steps": steps,
+                   "compose": compose_mode,
                    "ticket_draft": None, "reported": state.get("reported")}
 
 
