@@ -20,6 +20,7 @@ from decimal import Decimal
 
 from ..storage import pg
 from .models import InventoryRecord, Promotion, Sku, Store
+from .storefront import product_title, tv_size
 
 # 演示价格区间（元）。仅用于 mock；区间刻意覆盖各品类主流价位。
 PRICE_BANDS: dict[str, tuple[int, int]] = {
@@ -31,6 +32,17 @@ PRICE_BANDS: dict[str, tuple[int, int]] = {
     "smart_lock": (799, 3999),
 }
 DEFAULT_BAND = (999, 9999)
+
+# 电视按屏幕尺寸分档定价（元）；75 寸下限压到 5999，覆盖「7000 左右」的常见预算。
+TV_PRICE_BANDS: dict[int, tuple[int, int]] = {
+    32: (1499, 2499),
+    40: (1999, 2999),
+    42: (2299, 3299),
+    48: (2799, 3999),
+    55: (3299, 6499),
+    65: (4999, 9499),
+    75: (5999, 12999),
+}
 
 PROMO_START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 PROMO_END = datetime(2099, 12, 31, tzinfo=timezone.utc)
@@ -72,9 +84,19 @@ def price_band(category_id: str) -> tuple[int, int]:
     return PRICE_BANDS.get(category_id, DEFAULT_BAND)
 
 
-def mock_price(sku_code: str, category_id: str) -> tuple[Decimal, Decimal]:
-    """返回 (sale_price, list_price)。区间端点均为 ..99，步长 100 保持尾数。"""
-    low, high = price_band(category_id)
+def mock_price(sku_code: str, category_id: str, model: str = "",
+               size_hint: str | None = None) -> tuple[Decimal, Decimal]:
+    """返回 (sale_price, list_price)。区间端点均为 ..99，步长 100 保持尾数。
+
+    电视按尺寸给价：32 寸到 75 寸分成几档，避免出现「32 寸比 75 寸贵」
+    这种一眼假的组合，也让「7000 左右 75 寸」这类常见预算能真的选到货。
+    其它品类仍用固定区间，随机部分只由 sku_code 推导，保证可复现。
+    """
+    if category_id == "tv":
+        size = tv_size(model, size_hint)
+        low, high = TV_PRICE_BANDS.get(size, TV_PRICE_BANDS[55])
+    else:
+        low, high = price_band(category_id)
     steps = max(1, (high - low) // 100)
     sale = low + (_seed_int("price", sku_code) % steps) * 100
     discount = (5 + _seed_int("list", sku_code) % 8) * 100
@@ -90,7 +112,8 @@ def mock_quantity(sku_code: str) -> int:
 
 
 def sku_code_for(product_id: int) -> str:
-    return f"TCL-P{product_id:05d}"
+    """SKU 编码：品牌中性的 XL-P + 5 位产品 id，避免把原品牌带进商城。"""
+    return f"XL-P{product_id:05d}"
 
 
 @dataclass(slots=True)
@@ -113,7 +136,8 @@ class SeedReport:
 
 def _rows(cur) -> list[tuple]:
     cur.execute("""
-        SELECT p.id, p.category_id, p.model, p.model_normalized, c.display_name
+        SELECT p.id, p.category_id, p.model, p.model_normalized, c.display_name,
+               p.size_hint
           FROM products p JOIN categories c ON c.id = p.category_id
          ORDER BY p.id
     """)
@@ -126,13 +150,18 @@ def _categories(cur) -> list[tuple[str, str]]:
 
 
 def _build_skus(products: list[tuple]) -> list[dict]:
+    """把每个知识库产品投影成一个可售 SKU。
+
+    P9 起标题使用虚构品牌「星澜」，型号也用展示型号；
+    价格仍由确定性规则生成，保证重跑结果一致。
+    """
     out = []
-    for product_id, category_id, model, _normalized, display_name in products:
+    for product_id, category_id, model, _normalized, _display_name, size_hint in products:
         code = sku_code_for(product_id)
-        sale, listing = mock_price(code, category_id)
+        sale, listing = mock_price(code, category_id, model, size_hint)
         sku = Sku(product_id=product_id, category_id=category_id, sku_code=code,
-                  title=f"TCL {display_name} {model}", sale_price=sale,
-                  list_price=listing)
+                  title=product_title(category_id, model, product_id, size_hint),
+                  sale_price=sale, list_price=listing)
         out.append({
             "product_id": sku.product_id,
             "category_id": sku.category_id,
@@ -140,6 +169,7 @@ def _build_skus(products: list[tuple]) -> list[dict]:
             "title": sku.title,
             "sale_price": sku.sale_price,
             "list_price": sku.list_price,
+            "image_url": f"/api/shop/render/{product_id}.svg",
         })
     return out
 
@@ -179,12 +209,22 @@ def _build_promotions(categories: list[tuple[str, str]]) -> list[dict]:
     return out
 
 
+# 各城市区号：门店电话用本地号码，比统一的 400 占位更像真实门店。
+STORE_AREA_CODES = {
+    "北京": "010", "上海": "021", "广州": "020",
+    "深圳": "0755", "成都": "028", "杭州": "0571",
+}
+
+
 def _build_stores(category_ids: list[str]) -> list[dict]:
     out = []
     for index, (city, district, area, lat, lng) in enumerate(STORE_LOCATIONS, start=1):
-        store = Store(name=f"TCL 体验店·{city}{area}店", city=city, district=district,
-                      address=f"{city}{district}{area}演示地址 {index} 号",
-                      phone=f"400-000-{index:04d}", lat=lat, lng=lng,
+        # 地址只写商圈与门牌，城市/区县由接口单独返回，前端拼成完整地址。
+        address = f"{area} {index} 号"
+        # 电话号码按城市区号 + 固定规则生成，重跑结果一致。
+        phone = f"{STORE_AREA_CODES.get(city, '400')}-{80000000 + index * 137:08d}"
+        store = Store(name=f"星澜体验店·{city}{area}店", city=city, district=district,
+                      address=address, phone=phone, lat=lat, lng=lng,
                       categories=category_ids)
         out.append({
             "name": store.name, "city": store.city, "district": store.district,
@@ -229,15 +269,17 @@ def seed(dry_run: bool = False) -> SeedReport:
         # ---- 现有数据 ----
         cur.execute("""
             SELECT product_id, category_id, sku_code, title, list_price, sale_price,
-                   price_source, is_mock, status
+                   price_source, is_mock, status, image_url
               FROM shop_sku
         """)
         existing_skus = {}
-        for pid, cat, code, title, lp, sp, source, is_mock, status in cur.fetchall():
+        for (pid, cat, code, title, lp, sp, source, is_mock, status,
+             image_url) in cur.fetchall():
             existing_skus[pid] = {
                 "product_id": pid, "category_id": cat, "sku_code": code,
                 "title": title, "sale_price": sp, "list_price": lp,
                 "price_source": source, "is_mock": is_mock, "status": status,
+                "image_url": image_url,
             }
 
         cur.execute("""
@@ -273,7 +315,7 @@ def seed(dry_run: bool = False) -> SeedReport:
         def comparable_sku(row: dict) -> dict:
             return {k: row[k] for k in ("product_id", "category_id", "sku_code", "title",
                                         "sale_price", "list_price", "price_source",
-                                        "is_mock", "status")}
+                                        "is_mock", "status", "image_url")}
 
         sku_counts = _diff_counts(
             {pid: comparable_sku(r) for pid, r in existing_skus.items()},
@@ -295,8 +337,8 @@ def seed(dry_run: bool = False) -> SeedReport:
             cur.execute("""
                 INSERT INTO shop_sku
                     (product_id, category_id, sku_code, title, list_price, sale_price,
-                     currency, price_source, is_mock, status, meta)
-                VALUES (%s,%s,%s,%s,%s,%s,'CNY','mock',TRUE,'on_sale',
+                     currency, price_source, is_mock, status, image_url, meta)
+                VALUES (%s,%s,%s,%s,%s,%s,'CNY','mock',TRUE,'on_sale',%s,
                         '{"note":"演示价格，非真实经营数据"}'::jsonb)
                 ON CONFLICT (product_id) DO UPDATE SET
                     category_id = EXCLUDED.category_id,
@@ -307,10 +349,11 @@ def seed(dry_run: bool = False) -> SeedReport:
                     price_source = EXCLUDED.price_source,
                     is_mock = EXCLUDED.is_mock,
                     status = EXCLUDED.status,
+                    image_url = EXCLUDED.image_url,
                     updated_at = now()
                 WHERE shop_sku.is_mock = TRUE
             """, (row["product_id"], row["category_id"], row["sku_code"], row["title"],
-                  row["list_price"], row["sale_price"]))
+                  row["list_price"], row["sale_price"], row["image_url"]))
 
         # 只给 mock SKU 播库存：将来接入真实 SKU 时，不凭空生成演示库存。
         cur.execute("SELECT product_id, id FROM shop_sku WHERE is_mock = TRUE")

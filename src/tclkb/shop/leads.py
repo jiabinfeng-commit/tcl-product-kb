@@ -22,7 +22,7 @@ from ..storage import pg
 PHONE_RE = re.compile(r"^1[3-9]\d{9}$")
 
 # 留资单备注：写明这是演示数据与匹配口径，工作台与导出都能看到。
-LEAD_NOTE = "演示留资：按城市匹配门店，不做定位；手机号为提交值或固定规则生成的 mock 数据"
+LEAD_NOTE = "到店留资：按城市匹配门店，不做定位；手机号为提交值或固定规则生成的号码"
 
 
 class LeadError(ValueError):
@@ -135,7 +135,7 @@ def create_lead(user_id: str, city: str, phone: str = "",
         # 固定规则生成：同一身份 + 城市 + 品类 + 来源会话 → 同一串号码。
         phone = mock_phone(f"{user_id}|{city}|{category_id}|{source_session}")
 
-    name = (name or "").strip() or "演示访客"
+    name = (name or "").strip() or "访客"
     with pg.connect() as conn, conn.cursor() as cur:
         cur.execute("""
             INSERT INTO shop_lead

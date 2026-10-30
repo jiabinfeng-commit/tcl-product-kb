@@ -20,13 +20,24 @@ from pathlib import Path
 from ..storage import pg
 
 SHOP_DDL_PATH = Path(__file__).resolve().parents[1] / "storage" / "ddl_shop.sql"
+STOREFRONT_DDL_PATH = (Path(__file__).resolve().parents[1] / "storage"
+                       / "ddl_storefront.sql")
 
 # P1 引入的 14 张商业表。apply_ddl 用它做完整性检查：
 # 少一张就报错，避免「代码以为表在、运行时才发现」。
+# 这里刻意保持 14 张不变：P1 回归用它验收，P9 的新表另列 STOREFRONT_TABLES。
 SHOP_TABLES = [
     "shop_sku", "shop_inventory", "shop_promotion", "shop_cart", "shop_cart_item",
     "shop_order", "shop_order_item", "shop_store", "shop_lead",
     "crm_profile", "crm_device", "svc_order", "conv_session", "conv_message",
+]
+
+# P9 商城增强层新增的 9 张表：账户、会话、地址、券、收藏、评价、物流、退款。
+# 与 P1 表分开检查，老环境只跑 P1 检查时不会被这组表拖红。
+STOREFRONT_TABLES = [
+    "shop_product_content", "shop_user", "shop_user_session", "shop_user_address",
+    "shop_user_coupon", "shop_favorite", "shop_review", "shop_logistics_event",
+    "shop_refund",
 ]
 
 # 所有对外返回都带这句话，提醒调用方价格/库存/促销是演示数据。
@@ -34,25 +45,53 @@ DEMO_NOTICE = "价格、库存与促销为演示数据（is_mock=true），不�
 
 
 def apply_ddl(verbose: bool = True) -> list[str]:
-    """执行电商域 DDL（幂等），并核对 14 张表是否齐全。
+    """执行电商域 DDL（幂等），并核对 P1 的 14 张表是否齐全。
 
-    返回实际存在的表名列表；缺表直接抛 RuntimeError，不带着半套表继续跑。
-    verbose=True 时打印一行完成提示（脚本初始化用）。
+    P9 新增的 ``ddl_storefront.sql`` 也在这里执行：它只建新表/加新列，
+    不改 P1 表结构语义，因此老回归跑完仍是同样的 14 张表。
+    返回 P1 表名列表；缺表直接抛 RuntimeError，不带着半套表继续跑。
     """
     sql = SHOP_DDL_PATH.read_text(encoding="utf-8")
+    extra = STOREFRONT_DDL_PATH.read_text(encoding="utf-8")
+    with pg.connect() as conn, conn.cursor() as cur:
+        cur.execute(sql)
+        cur.execute(extra)
+        cur.execute("""
+            SELECT table_name FROM information_schema.tables
+             WHERE table_schema='public'
+               AND table_name = ANY(%s)
+             ORDER BY 1
+        """, (SHOP_TABLES + STOREFRONT_TABLES,))
+        present = [r[0] for r in cur.fetchall()]
+    missing = [t for t in SHOP_TABLES + STOREFRONT_TABLES if t not in present]
+    if missing:
+        raise RuntimeError(f"电商表缺失：{missing}")
+    if verbose:
+        print(f"    ✓ 电商域 {len(SHOP_TABLES)} 张表 + 增强层 "
+              f"{len(STOREFRONT_TABLES)} 张表已就绪")
+    return [t for t in present if t in SHOP_TABLES]
+
+
+def apply_storefront_ddl(verbose: bool = True) -> list[str]:
+    """只执行 P9 增强层 DDL 并核对新表（迁移脚本与启动自检用）。
+
+    与 ``apply_ddl`` 分开的原因：``apply_ddl`` 还会重建 P1 表，
+    在只想补增强层的环境里没必要动老结构。
+    """
+    sql = STOREFRONT_DDL_PATH.read_text(encoding="utf-8")
     with pg.connect() as conn, conn.cursor() as cur:
         cur.execute(sql)
         cur.execute("""
             SELECT table_name FROM information_schema.tables
              WHERE table_schema='public' AND table_name = ANY(%s)
              ORDER BY 1
-        """, (SHOP_TABLES,))
+        """, (STOREFRONT_TABLES,))
         present = [r[0] for r in cur.fetchall()]
-    missing = [t for t in SHOP_TABLES if t not in present]
+    missing = [t for t in STOREFRONT_TABLES if t not in present]
     if missing:
-        raise RuntimeError(f"电商表缺失：{missing}")
+        raise RuntimeError(f"商城增强表缺失：{missing}")
     if verbose:
-        print(f"    ✓ 电商域 {len(present)} 张表已就绪")
+        print(f"    ✓ 商城增强层 {len(present)} 张表已就绪")
     return present
 
 
@@ -66,15 +105,19 @@ def apply_ddl(verbose: bool = True) -> list[str]:
 #   c.display_name 品类中文名
 #   inv.quantity   所有仓库实际库存之和；没有库存记录时按 0
 #   inv.reserved   已下单未支付的预留量；可用库存 = quantity - reserved
+#   pc.*           展示内容（虚构品牌标题、评分、销量、卖点），可能为空
 _LIST_SELECT = """
     SELECT s.id, s.product_id, s.sku_code, s.title, s.category_id, c.display_name,
            p.model, p.model_normalized, s.sale_price, s.list_price, s.currency,
            s.price_source, s.is_mock, s.image_url,
            COALESCE(inv.quantity, 0), COALESCE(inv.reserved, 0),
-           COALESCE(inv.is_mock, TRUE)
+           COALESCE(inv.is_mock, TRUE),
+           pc.display_model, pc.subtitle, pc.rating, pc.review_count,
+           pc.sales_count, pc.tags, pc.main_image, pc.is_featured, pc.sort_weight
       FROM shop_sku s
       JOIN products p ON p.id = s.product_id
       JOIN categories c ON c.id = s.category_id
+      LEFT JOIN shop_product_content pc ON pc.product_id = s.product_id
       LEFT JOIN (
           SELECT sku_id, SUM(quantity) AS quantity, SUM(reserved) AS reserved,
                  BOOL_OR(is_mock) AS is_mock
@@ -87,8 +130,9 @@ def _sku_dict(row) -> dict:
     """把 _LIST_SELECT 的一行转成前端/工具层使用的 SKU dict。
 
     返回结构：
-        sku_id / product_id / sku_code / title / model / model_normalized
-        category_id / category_name / image_url
+        sku_id / product_id / sku_code / title / model / display_model
+        model_normalized / category_id / category_name / image_url
+        subtitle / rating / review_count / sales_count / tags / is_featured
         price   {sale, list, currency, source, is_mock}
         stock   {quantity, reserved, available, in_stock, region, is_mock}
         detail_url  详情 API 路径
@@ -98,7 +142,9 @@ def _sku_dict(row) -> dict:
     """
     (sku_id, product_id, sku_code, title, category_id, category_name,
      model, normalized, sale_price, list_price, currency, price_source,
-     price_is_mock, image_url, quantity, reserved, stock_is_mock) = row
+     price_is_mock, sku_image, quantity, reserved, stock_is_mock,
+     display_model, subtitle, rating, review_count, sales_count, tags,
+     main_image, is_featured, sort_weight) = row
     available = max(0, int(quantity) - int(reserved))
     return {
         "sku_id": sku_id,
@@ -106,10 +152,19 @@ def _sku_dict(row) -> dict:
         "sku_code": sku_code,
         "title": title,
         "model": model,
+        "display_model": display_model or model,
         "model_normalized": normalized,
         "category_id": category_id,
         "category_name": category_name,
-        "image_url": image_url,
+        "subtitle": subtitle or "",
+        "rating": float(rating) if rating is not None else 0.0,
+        "review_count": int(review_count or 0),
+        "sales_count": int(sales_count or 0),
+        "tags": tags or [],
+        "is_featured": bool(is_featured),
+        "sort_weight": int(sort_weight or 0),
+        # 主图统一走渲染图接口；老数据没有内容行时回落到 SKU 图。
+        "image_url": main_image or sku_image,
         "price": {
             "sale": float(sale_price),
             "list": float(list_price),
@@ -168,15 +223,23 @@ def _filters(category: str, q: str, min_price: float | None, max_price: float | 
 
 def list_products(category: str = "", q: str = "", min_price: float | None = None,
                   max_price: float | None = None, in_stock: bool | None = None,
-                  limit: int = 24, offset: int = 0) -> dict:
+                  limit: int = 24, offset: int = 0, sort: str = "default") -> dict:
     """分页查询在售 SKU，返回 {products, total, limit, offset, notice}。
 
-    先查一次 count 拿 total（不受分页影响），再查当前页数据；
-    排序固定为「品类排序 → 归一化型号 → id」，保证同一查询结果稳定。
+    先查一次 count 拿 total（不受分页影响），再查当前页数据。
+    sort 可选 default / sales / rating / price_asc / price_desc / new；
+    未知值回落到默认排序，保证前端传错参数也不会 500。
     导购的 SQL 硬过滤也复用这里（limit=60 取候选池，limit=1 只取品类总量）。
     """
     clauses, args = _filters(category, q, min_price, max_price, in_stock)
     where = " AND ".join(clauses)
+    order_by = {
+        "sales": "COALESCE(pc.sales_count, 0) DESC, s.id",
+        "rating": "COALESCE(pc.rating, 0) DESC, COALESCE(pc.sales_count, 0) DESC, s.id",
+        "price_asc": "s.sale_price ASC, s.id",
+        "price_desc": "s.sale_price DESC, s.id",
+        "new": "s.product_id DESC",
+    }.get(sort, "c.sort_order, p.model_normalized, s.id")
     with pg.connect() as conn, conn.cursor() as cur:
         # 复用同一段 FROM/JOIN：in_stock 过滤依赖库存子查询别名。
         cur.execute(f"SELECT count(*) FROM ({_LIST_SELECT} WHERE {where}) AS matched", args)
@@ -184,7 +247,7 @@ def list_products(category: str = "", q: str = "", min_price: float | None = Non
         cur.execute(f"""
             {_LIST_SELECT}
              WHERE {where}
-             ORDER BY c.sort_order, p.model_normalized, s.id
+             ORDER BY {order_by}
              LIMIT %s OFFSET %s
         """, [*args, limit, offset])
         rows = cur.fetchall()
@@ -263,15 +326,28 @@ def product_detail(product_id: int) -> dict | None:
 
     # 商品知识（参数 + 出处）仍由知识库提供，商城只做只读复用。
     from ..serve import catalog
+    from . import storefront
     knowledge = catalog.product(None, product_id)
 
     return {
         "sku": sku,
         "product": knowledge,
+        "content": storefront.get_content(product_id),
+        "review_summary": storefront.review_summary(product_id),
+        "related": storefront.related(product_id, sku["category_id"], 4),
         "inventory": inventory,
         "promotions": promotions,
         "notice": DEMO_NOTICE,
     }
+
+
+def product_card(product_id: int) -> dict | None:
+    """读取单个在售商品的列表卡片结构；收藏页与推荐位复用。"""
+    with pg.connect() as conn, conn.cursor() as cur:
+        cur.execute(f"{_LIST_SELECT} WHERE s.product_id = %s AND s.status = 'on_sale'",
+                    (product_id,))
+        row = cur.fetchone()
+    return _sku_dict(row) if row else None
 
 
 def available_stock(sku_id: int, cur=None) -> int:
@@ -318,7 +394,16 @@ def stats() -> dict:
         promotions, mock_promotions = cur.fetchone()
         cur.execute("SELECT count(*), count(*) FILTER (WHERE is_mock) FROM shop_store")
         stores, mock_stores = cur.fetchone()
+        cur.execute("SELECT count(*) FROM shop_review")
+        reviews = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM shop_user")
+        users = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM shop_order")
+        orders = cur.fetchone()[0]
+        cur.execute("SELECT count(DISTINCT category_id) FROM shop_sku WHERE status='on_sale'")
+        category_count = cur.fetchone()[0]
     return {"skus": skus, "on_sale_skus": on_sale, "mock_skus": mock_skus,
             "inventory_rows": inventory, "promotions": promotions,
             "mock_promotions": mock_promotions, "stores": stores,
-            "mock_stores": mock_stores}
+            "mock_stores": mock_stores, "reviews": reviews, "users": users,
+            "orders": orders, "categories": category_count}

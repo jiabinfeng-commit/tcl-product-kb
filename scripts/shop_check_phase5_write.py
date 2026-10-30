@@ -188,7 +188,7 @@ class ShopPhase5WriteChecks(unittest.TestCase):
                                          {"city": "上海", "detail": "测试路 2 号"})
         self.cleanup_order_ids.append(order["id"])
         self.assertEqual(order["status"], "created")
-        self.assertEqual(order["status_text"], "待支付")
+        self.assertEqual(order["status_text"], "待付款")
         self.assertTrue(order["expire_at"])
         self.assertEqual(len(order["items"]), 1)
 

@@ -3,35 +3,75 @@ import HomePage from './pages/HomePage.vue'
 import CategoryPage from './pages/CategoryPage.vue'
 import ProductPage from './pages/ProductPage.vue'
 import CartPage from './pages/CartPage.vue'
+import CheckoutPage from './pages/CheckoutPage.vue'
 import OrdersPage from './pages/OrdersPage.vue'
+import OrderDetailPage from './pages/OrderDetailPage.vue'
+import LoginPage from './pages/LoginPage.vue'
+import RegisterPage from './pages/RegisterPage.vue'
+import AccountPage from './pages/AccountPage.vue'
 import GuidePage from './pages/GuidePage.vue'
 import AftersalesPage from './pages/AftersalesPage.vue'
 import StoresPage from './pages/StoresPage.vue'
 import AdminLeadsPage from './pages/AdminLeadsPage.vue'
 import NotFoundPage from './pages/NotFoundPage.vue'
+import { isLoggedIn } from './identity'
 
-// 路由表。
-// history 模式配合 BASE_URL：生产环境商城挂在 /shop/ 下，
+// 路由表。history 模式配合 BASE_URL：生产环境商城挂在 /shop/ 下，
 // 直接访问 /shop/product/12 也能由后端回落到 index.html。
+// meta.requiresAuth 的页面未登录时跳到登录页，并带上回跳地址。
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    { path: '/', name: 'home', component: HomePage },                       // 首页
-    { path: '/guide', name: 'guide', component: GuidePage },                 // 导购 Agent
-    { path: '/aftersales', name: 'aftersales', component: AftersalesPage },  // 售后 Agent（P6）
-    { path: '/stores', name: 'stores', component: StoresPage },              // 门店与留资（P7）
-    { path: '/admin/leads', name: 'admin-leads', component: AdminLeadsPage }, // 留资工作台（只读）
-    { path: '/category/:id?', name: 'category', component: CategoryPage },   // 列表，id 可省略
-    { path: '/product/:id', name: 'product', component: ProductPage, props: true }, // 详情，id 作为 prop
-    { path: '/cart', name: 'cart', component: CartPage },                    // 购物车（服务端）
-    { path: '/orders', name: 'orders', component: OrdersPage },              // 订单（服务端）
-    { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundPage }, // 兜底 404
+    { path: '/', name: 'home', component: HomePage },
+    { path: '/guide', name: 'guide', component: GuidePage },
+    { path: '/aftersales', name: 'aftersales', component: AftersalesPage },
+    { path: '/stores', name: 'stores', component: StoresPage },
+    { path: '/admin/leads', name: 'admin-leads', component: AdminLeadsPage },
+    { path: '/category/:id?', name: 'category', component: CategoryPage },
+    { path: '/product/:id', name: 'product', component: ProductPage, props: true },
+    { path: '/cart', name: 'cart', component: CartPage },
+    {
+      path: '/checkout',
+      name: 'checkout',
+      component: CheckoutPage,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/orders',
+      name: 'orders',
+      component: OrdersPage,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/orders/:id',
+      name: 'order-detail',
+      component: OrderDetailPage,
+      props: true,
+      meta: { requiresAuth: true },
+    },
+    { path: '/login', name: 'login', component: LoginPage },
+    { path: '/register', name: 'register', component: RegisterPage },
+    {
+      path: '/account',
+      name: 'account',
+      component: AccountPage,
+      meta: { requiresAuth: true },
+    },
+    { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundPage },
   ],
   // 前进/后退恢复原位置；普通跳转回到顶部
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) return savedPosition
     return { top: 0 }
   },
+})
+
+/** 全局登录守卫：需要账户的页面统一跳登录页，并记住原地址。 */
+router.beforeEach((to) => {
+  if (to.meta.requiresAuth && !isLoggedIn.value) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  return true
 })
 
 export default router

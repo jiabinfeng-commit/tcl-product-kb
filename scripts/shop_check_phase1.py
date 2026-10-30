@@ -21,7 +21,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from tclkb.shop import seed, store  # noqa: E402
+from tclkb.shop import seed, store, storefront  # noqa: E402
 from tclkb.storage import pg  # noqa: E402
 
 
@@ -54,19 +54,23 @@ class ShopPhase1Checks(unittest.TestCase):
     def test_02_seed_matches_products_and_is_mock(self):
         rows = db_rows("""
             SELECT s.product_id, s.category_id, p.category_id, s.sku_code, s.title,
-                   s.list_price, s.sale_price, s.price_source, s.is_mock, p.model
+                   s.list_price, s.sale_price, s.price_source, s.is_mock, p.model,
+                   p.size_hint
               FROM shop_sku s JOIN products p ON p.id = s.product_id
              ORDER BY s.product_id
         """)
         self.assertEqual(len(rows), 56)
-        for pid, cat, product_cat, code, title, listing, sale, source, is_mock, model in rows:
+        for (pid, cat, product_cat, code, title, listing, sale, source, is_mock,
+             model, size_hint) in rows:
             self.assertEqual(cat, product_cat)
             self.assertEqual(code, seed.sku_code_for(pid))
-            self.assertIn(model, title)
+            # P9 起对外标题使用虚构展示型号（XL-*），原型号只留在知识库与参数里。
+            shown = storefront.display_model_for(cat, model, pid, size_hint)
+            self.assertIn(shown, title)
             self.assertLessEqual(sale, listing)
             self.assertEqual(source, "mock")
             self.assertTrue(is_mock)
-            expected_sale, expected_list = seed.mock_price(code, cat)
+            expected_sale, expected_list = seed.mock_price(code, cat, model, size_hint)
             self.assertEqual((sale, listing), (expected_sale, expected_list),
                              f"价格不可复现：{code}")
 

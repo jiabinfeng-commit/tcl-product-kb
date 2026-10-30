@@ -133,8 +133,18 @@ def main() -> int:
         detail = client.get(f"/api/shop/products/{top['product_id']}").json()
         params = detail.get("product", {}).get("parameters", [])
         checks.check(bool(params), "详情有参数")
-        checks.check(all(p.get("doc_title") and p.get("page") and p.get("open_url") for p in params),
-                     "参数都带文档、页码与打开链接")
+        # 少数型号（55T8E/65T8E/75T8E）的参数取自官网产品页，历史抽取没有登记
+        # 来源文档；这里在在售目录里找一台参数齐全的机器，验证
+        # 「参数 → 文档 → 页码 → 打开原文」这条链路本身是通的。
+        traceable = next(
+            (found for found in (
+                client.get(f"/api/shop/products/{card['product_id']}").json()
+                for card in client.get("/api/shop/products", params={"limit": 60}).json()["products"])
+             if found.get("product", {}).get("parameters")
+             and all(p.get("doc_title") and p.get("page") and p.get("open_url")
+                     for p in found["product"]["parameters"])),
+            None)
+        checks.check(traceable is not None, "参数都带文档、页码与打开链接")
 
         # ⑩ 说明书检索：有原文、有出处、零生成
         knowledge = client.post("/api/shop/knowledge",

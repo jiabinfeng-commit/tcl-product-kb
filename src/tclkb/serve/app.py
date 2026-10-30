@@ -48,8 +48,10 @@ def create_app() -> FastAPI:
     from .uploads import get_manager, MAX_FILE_BYTES, EXTENSIONS, clean_filename
     from .embedding import router as embedding_router, get_model_store
     from .shop_api import router as shop_router
+    from .shop_store_api import router as shop_store_router
     app.include_router(embedding_router)
     app.include_router(shop_router)
+    app.include_router(shop_store_router)
 
     class BodyTooLarge(Exception):
         pass
@@ -100,6 +102,9 @@ def create_app() -> FastAPI:
             identity.ensure_demo_profiles()
             # 演示设备依赖档案 id，必须在档案之后写入。
             crm.ensure_devices()
+            # P9 账户层：让演示身份同时能登录商城（表未迁移时只告警）。
+            from ..shop import accounts
+            accounts.ensure_demo_users()
         except Exception as e:  # noqa: BLE001
             print(f"[warn] 演示身份/设备写入失败：{e}")
         from .pipeline import get_pipeline

@@ -33,11 +33,6 @@ from tclkb.retrieve.bm25 import BM25Index
 from tclkb.retrieve.chunker import Chunk
 from tclkb.retrieve.hybrid import PREPROCESSING, SCHEMA_VERSION, corpus_checksum, passage_text
 from tclkb.retrieve.embedding import file_sha256
-from tclkb.retrieve.budget import estimate_tokens
-
-
-class BudgetExceeded(ValueError):
-    pass
 
 
 class FakeFactory:
@@ -59,8 +54,7 @@ class FakeCloud:
     def __init__(self, cfg, factory):
         self.cfg, self.factory = cfg, factory
         self.model_id, self.dimension, self.batch_size = cfg.name, cfg.dimensions, cfg.batch_size
-        self.service = factory.services.setdefault(cfg.name, {'calls': [], 'used': 0, 'paused': False})
-        self.token_budget = cfg.token_budget
+        self.service = factory.services.setdefault(cfg.name, {'calls': [], 'used': 0})
 
     def metadata(self):
         return {'provider': 'cloud', 'model_id': self.model_id, 'base_url': self.cfg.base_url,
@@ -69,27 +63,14 @@ class FakeCloud:
     def fingerprint(self):
         return hashlib.sha256(json.dumps(self.metadata(), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
-    def budget_status(self):
-        return {'used': self.service['used'], 'remaining': max(0, self.cfg.token_budget - self.service['used']),
-                'limit': self.cfg.token_budget, 'paused': self.service['paused']}
-
-    def resume_budget(self):
-        self.service['paused'] = False
-
-    def pause_budget(self, reason):
-        self.service['paused'] = True
-
     def vector(self, text):
         values = np.frombuffer(hashlib.sha256((self.model_id + text).encode()).digest(), dtype=np.uint8)[:self.dimension].astype(np.float32) + 1
         return values / np.linalg.norm(values)
 
     def encode(self, texts):
-        cost = estimate_tokens(texts)
-        if self.service['paused'] or self.service['used'] + cost > self.cfg.token_budget:
-            self.service['paused'] = True
-            raise BudgetExceeded('fixture provider quota, do not expose sensitive_diagnostic')
+        # 额度逻辑已移除：这里只记录调用，不再有任何「用满就抛错」的路径。
         self.service['calls'].append(list(texts))
-        self.service['used'] += cost
+        self.service['used'] += sum(len(t) for t in texts)
         self.factory.active += 1
         self.factory.maximum_active = max(self.factory.maximum_active, self.factory.active)
         try:
@@ -113,7 +94,7 @@ class ModelStoreTests(unittest.TestCase):
         self.index_dir.mkdir(parents=True)
         self.factory = FakeFactory()
         self.cfg = SimpleNamespace(provider='cloud', name='qwen3.7-text-embedding-flash', dimensions=3,
-            base_url='https://example.invalid/v1', api_key_env='MOCK_API_KEY', token_budget=10000,
+            base_url='https://example.invalid/v1', api_key_env='MOCK_API_KEY',
             batch_size=1, timeout=10)
         self.old_cfg = SimpleNamespace(**{**vars(self.cfg), 'name': 'qwen3.7-text-embedding'})
         self.base = BM25Index()
@@ -189,26 +170,30 @@ class ModelStoreTests(unittest.TestCase):
         for name, raw in self.original_bytes.items():
             self.assertEqual((self.index_dir / name).read_bytes(), raw)
 
-    def test_budget_pause_saves_partial_vectors_and_manual_resume_only_builds_missing(self):
-        self.store.update_budget(self.flash, estimate_tokens([passage_text(self.base.chunks[0])]))
+    def test_manual_pause_saves_partial_vectors_and_resume_only_builds_missing(self):
+        # 额度逻辑已移除，暂停只剩「手动」这一条路径；但「暂停后已嵌的部分能续用、
+        # 续跑只补缺失」这个性质必须继续被守住，否则暂停就等于白算一遍。
+        self.factory.block = threading.Event()
         self.store.prepare()
+        self.assertTrue(self.factory.entered.wait(2))
+        self.store.pause()
+        self.factory.block.set()
         paused = self.store.wait()
         self.assertEqual(paused['selected']['status'], 'paused')
         self.assertEqual(paused['selected']['coverage'], {'embedded': 1, 'total': 4})
         self.assertIsNone(paused['active_profile_id'])
-        self.assertIsNone(self.store.get_index().vectors)
-        self.assertNotIn('sensitive_diagnostic', json.dumps(paused))
+        self.assertIsNone(self.store.get_index().vectors, '未完成的索引不能对外当向量检索用')
+        self.assertIn('已手动暂停', paused['selected']['error'])
         calls = self.factory.calls()
         restarted = self.make_store()
         self.addCleanup(restarted.stop)
-        self.assertEqual(self.factory.calls(), calls)
+        self.assertEqual(self.factory.calls(), calls, '重启本身不应触发任何新的嵌入调用')
         self.assertEqual(restarted.state()['selected']['status'], 'paused')
-        restarted.update_budget(self.flash, 10000)
-        self.assertTrue(restarted.state()['selected']['usage']['paused'], 'Raising a limit silently resumed cloud spending')
+        self.assertIsNone(restarted.get_index().vectors)
         restarted.resume()
         ready = restarted.wait()
         self.assertEqual(ready['selected']['status'], 'ready')
-        self.assertEqual(self.factory.calls(self.cfg.name), 4)
+        self.assertEqual(self.factory.calls(self.cfg.name), 4, '续跑只应补剩余 3 段，而不是重算 4 段')
 
     def test_new_text_only_upload_enters_full_bm25_and_only_missing_passage_is_embedded(self):
         self.store.select(self.old)
@@ -231,14 +216,12 @@ class ModelStoreTests(unittest.TestCase):
         self.assertEqual(state['selected']['coverage'], {'embedded': 5, 'total': 5})
         self.assertEqual(self.factory.calls(self.old_cfg.name), 1)
 
-    def test_profiles_are_identity_stable_and_dimension_change_cannot_reset_same_model_usage(self):
+    def test_profiles_are_identity_stable_and_dimension_change_is_a_distinct_profile(self):
         self.store.prepare(); self.store.wait()
-        same = self.store.add_profile(self.cfg.name, 3, self.cfg.base_url, 'MOCK_API_KEY', token_budget=999999)
+        same = self.store.add_profile(self.cfg.name, 3, self.cfg.base_url, 'MOCK_API_KEY')
         self.assertEqual(same['id'], self.flash)
-        self.assertEqual(same['token_budget'], 10000)
         different = self.store.add_profile(self.cfg.name, 4, self.cfg.base_url, 'MOCK_API_KEY')
         self.assertNotEqual(different['id'], self.flash)
-        self.assertEqual(different['usage']['used'], self.factory.services[self.cfg.name]['used'])
         self.store.select(different['id'])
         self.assertIsNone(self.store.get_index().vectors)
         self.assertEqual(self.factory.calls(self.cfg.name), 4)
@@ -274,52 +257,6 @@ class ModelStoreTests(unittest.TestCase):
             self.store.add_profile('some-model', 0, self.cfg.base_url)
         self.assertEqual(len(self.store.list_profiles()), before)
         self.assertNotIn('secret', json.dumps(self.store.state()))
-
-    def test_estimate_does_not_block_affordable_partial_batch_and_shrinks_batch(self):
-        first_cost = estimate_tokens([passage_text(self.base.chunks[0])])
-        profile = self.store.add_profile('new-model-batch-20', 3, self.cfg.base_url, 'MOCK_API_KEY',
-                                         token_budget=first_cost, batch_size=20)
-        self.store.select(profile['id'])
-        before = self.store.state()
-        self.assertFalse(before['estimate']['within_budget'])
-        self.assertGreater(before['estimate']['tokens'], first_cost)
-        self.store.prepare()
-        state = self.store.wait()
-        calls = self.factory.services['new-model-batch-20']['calls']
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(len(calls[0]), 1, 'An affordable one-text prefix was blocked by the configured batch of twenty')
-        self.assertEqual(state['coverage'], {'embedded': 1, 'total': 4})
-        self.assertEqual(state['status'], 'paused')
-        self.assertEqual(state['progress'], {'done': 1, 'total': 4})
-
-    def test_budget_reduction_during_build_applies_before_next_request_and_all_dimensions(self):
-        other = self.store.add_profile(self.cfg.name, 4, self.cfg.base_url, 'MOCK_API_KEY')
-        self.factory.block = threading.Event()
-        self.store.prepare()
-        self.assertTrue(self.factory.entered.wait(2))
-        first_cost = self.factory.services[self.cfg.name]['used']
-        self.store.update_budget(other['id'], first_cost)
-        self.factory.block.set()
-        state = self.store.wait()
-        self.assertEqual(self.factory.calls(self.cfg.name), 1)
-        self.assertEqual(state['status'], 'paused')
-        self.assertTrue(all(p['token_budget'] == first_cost for p in state['profiles'] if p['name'] == self.cfg.name))
-
-    def test_manual_pause_is_durable_stops_query_and_does_not_resume_after_restart(self):
-        self.factory.block = threading.Event()
-        self.store.prepare()
-        self.assertTrue(self.factory.entered.wait(2))
-        self.store.pause()
-        self.factory.block.set()
-        self.store.wait()
-        self.assertEqual(self.factory.calls(self.cfg.name), 1)
-        restarted = self.make_store()
-        self.addCleanup(restarted.stop)
-        self.assertTrue(restarted.state()['usage']['paused'])
-        self.assertIsNone(restarted.get_index().vectors)
-        restarted.update_budget(self.flash, 999999)
-        self.assertTrue(restarted.state()['usage']['paused'])
-        self.assertEqual(self.factory.calls(self.cfg.name), 1)
 
     def test_two_managers_never_send_concurrent_build_requests(self):
         self.factory.block = threading.Event()

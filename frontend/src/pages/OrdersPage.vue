@@ -1,137 +1,257 @@
 <script setup>
-// 订单页（P5）：展示当前演示身份的服务端订单，可模拟支付或取消未支付订单。
-// 下单在购物车页完成；本页只读取与推进状态，不修改商品与金额。
-import { onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
-import { formatDate, formatPrice } from '../api'
-import { cancelOrder, orders, payOrder, refreshOrders, shopState } from '../demoStore'
-import EmptyState from '../components/EmptyState.vue'
+// 订单中心：按状态分页签查看订单，并提供支付、取消、提醒发货、确认收货、退款入口。
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
+import { formatCount, formatDate, formatPrice, mediaUrl } from '../api'
+import {
+  cancelOrder,
+  confirmOrder,
+  orders,
+  payOrder,
+  refreshOrders,
+  refundOrder,
+  shipOrder,
+  shopState,
+} from '../demoStore'
 
-// 正在推进状态的订单 id：禁用该卡片的按钮，避免连点重复支付/取消。
-const busyId = ref(null)
+const router = useRouter()
 
-// 进入页面刷新一次：后端读取前会先惰性清理超时订单，状态因此总是最新的。
-onMounted(() => {
-  refreshOrders().catch(() => {})
+const TABS = [
+  { key: '', label: '全部' },
+  { key: 'created', label: '待付款' },
+  { key: 'paid', label: '待发货' },
+  { key: 'shipped', label: '待收货' },
+  { key: 'completed', label: '已完成' },
+  { key: 'closed', label: '退款 / 关闭' },
+]
+
+const activeTab = ref('')
+const busyId = ref(null)     // 正在处理操作的订单 id
+const message = ref('')      // 操作反馈
+
+/** 当前页签对应的订单列表；「退款/关闭」在前端合并多个终态。 */
+const visibleOrders = computed(() => {
+  if (activeTab.value !== 'closed') return orders.items
+  return orders.items.filter((order) =>
+    ['cancelled', 'expired', 'refunding', 'refunded'].includes(order.status),
+  )
 })
 
-/**
- * 模拟支付：created → paid，预留库存转实扣。
- * 失败（已超时、已支付等）由后端给文案，这里只负责展示。
- */
+/** 切换页签：后端只支持单状态过滤，终态合并交给前端。 */
+async function selectTab(key) {
+  activeTab.value = key
+  message.value = ''
+  await refreshOrders(key === 'closed' ? '' : key).catch(() => {})
+}
+
+/** 订单状态对应的样式类。 */
+function statusClass(status) {
+  if (['paid', 'shipped'].includes(status)) return 'is-active'
+  if (['completed'].includes(status)) return 'is-done'
+  if (['cancelled', 'expired', 'refunded'].includes(status)) return 'is-closed'
+  return ''
+}
+
+/** 支付订单：沿用下单时选择的支付方式。 */
 async function pay(order) {
-  if (busyId.value) return
   busyId.value = order.id
+  message.value = ''
   try {
-    await payOrder(order.id)
-  } catch {
-    // shopState.orderError 已写入，模板顶部展示。
+    await payOrder(order.id, order.payment_method || 'wechat')
+    message.value = '支付成功，仓库正在准备发货'
+  } catch (err) {
+    message.value = err.message
   } finally {
     busyId.value = null
   }
 }
 
-/** 取消未支付订单并释放预留；已支付订单后端会拒绝（409）。 */
+/** 取消未支付订单。 */
 async function cancel(order) {
-  if (busyId.value) return
+  if (!window.confirm('确定取消这笔订单吗？取消后优惠券会退回。')) return
   busyId.value = order.id
   try {
     await cancelOrder(order.id)
-  } catch {
-    // 同上。
+    message.value = '订单已取消'
+  } catch (err) {
+    message.value = err.message
   } finally {
     busyId.value = null
   }
 }
+
+/** 提醒发货：待发货订单推进到待收货。 */
+async function remind(order) {
+  busyId.value = order.id
+  try {
+    await shipOrder(order.id)
+    message.value = '已通知仓库发货，物流信息已更新'
+  } catch (err) {
+    message.value = err.message
+  } finally {
+    busyId.value = null
+  }
+}
+
+/** 确认收货。 */
+async function receive(order) {
+  if (!window.confirm('确认已经收到商品了吗？')) return
+  busyId.value = order.id
+  try {
+    await confirmOrder(order.id)
+    message.value = '已确认收货，感谢你的信任'
+  } catch (err) {
+    message.value = err.message
+  } finally {
+    busyId.value = null
+  }
+}
+
+/** 申请退款：已付款或已发货订单可原路退回。 */
+async function refund(order) {
+  const reason = window.prompt('请填写退款原因（可留空）', '不想要了')
+  if (reason === null) return
+  busyId.value = order.id
+  try {
+    await refundOrder(order.id, reason)
+    message.value = '退款已原路退回，预计 1–3 个工作日到账'
+  } catch (err) {
+    message.value = err.message
+  } finally {
+    busyId.value = null
+  }
+}
+
+onMounted(() => {
+  refreshOrders().catch(() => {})
+})
 </script>
 
 <template>
-  <div class="page section-shell page-orders">
-    <nav class="breadcrumb" aria-label="面包屑">
-      <RouterLink to="/">首页</RouterLink>
-      <span aria-hidden="true">/</span>
-      <span aria-current="page">订单</span>
-    </nav>
+  <div class="xl-page">
+    <div class="xl-shell">
+      <nav class="xl-breadcrumb" aria-label="面包屑">
+        <RouterLink to="/">首页</RouterLink>
+        <span aria-hidden="true">/</span>
+        <span>我的订单</span>
+      </nav>
 
-    <header class="page-head">
-      <div>
-        <p class="eyebrow">订单</p>
-        <h1>你的演示订单</h1>
-        <p class="page-lead">
-          订单保存在服务端，按演示身份隔离。下单只预留库存，「模拟支付」才实扣；
-          30 分钟未支付自动过期并释放库存。
-        </p>
+      <header class="xl-page-head">
+        <div>
+          <p class="xl-eyebrow">MY ORDERS</p>
+          <h1>我的订单</h1>
+        </div>
+        <p class="xl-page-head-note">共 {{ orders.total }} 笔订单</p>
+      </header>
+
+      <div class="xl-tabs xl-order-tabs" role="tablist" aria-label="订单状态">
+        <button
+          v-for="tab in TABS"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === tab.key"
+          :class="{ 'is-active': activeTab === tab.key }"
+          @click="selectTab(tab.key)"
+        >
+          {{ tab.label }}
+        </button>
       </div>
-      <button type="button" class="btn btn-ghost btn-small" :disabled="shopState.ordersLoading" @click="refreshOrders">
-        {{ shopState.ordersLoading ? '刷新中…' : '刷新订单' }}
-      </button>
-    </header>
 
-    <p v-if="shopState.orderError" class="form-error" aria-live="polite">{{ shopState.orderError }}</p>
+      <p v-if="message" class="xl-alert xl-alert-ok">{{ message }}</p>
+      <p v-if="shopState.orderError" class="xl-alert">{{ shopState.orderError }}</p>
 
-    <EmptyState
-      v-if="!orders.items.length && !shopState.ordersLoading"
-      title="还没有订单"
-      description="在购物车点击「下单（演示）」即可创建一笔订单，随后可以在本页模拟支付或取消。"
-    >
-      <RouterLink to="/category" class="btn">去选购</RouterLink>
-      <RouterLink to="/cart" class="btn btn-ghost">查看购物车</RouterLink>
-    </EmptyState>
+      <div v-if="shopState.ordersLoading" class="xl-loading">正在读取订单…</div>
 
-    <ul v-else class="order-list">
-      <li v-for="order in orders.items" :key="order.id" class="order-card">
-        <header class="order-head">
-          <div>
-            <p class="order-no">订单号 {{ order.order_no || order.id }}</p>
-            <p class="order-time">下单时间 {{ formatDate(order.created_at) }}</p>
-            <p v-if="order.status === 'created' && order.expire_at" class="order-time">
-              请在 {{ formatDate(order.expire_at) }} 前支付，超时自动取消
-            </p>
-            <p v-else-if="order.paid_at" class="order-time">支付时间 {{ formatDate(order.paid_at) }}</p>
-          </div>
-          <span class="status-chip" :class="`is-${order.status}`">{{ order.status_text || order.status }}</span>
-        </header>
+      <div v-else-if="!visibleOrders.length" class="xl-empty">
+        <p class="xl-empty-mark" aria-hidden="true">◌</p>
+        <h3>这里还没有订单</h3>
+        <p>去挑一件喜欢的家电，下单后可以在这里查看进度。</p>
+        <RouterLink class="xl-btn xl-btn-primary" to="/category">去逛逛</RouterLink>
+      </div>
 
-        <ul class="order-items">
-          <li v-for="item in order.items" :key="item.sku_id">
+      <div v-else class="xl-order-list">
+        <article v-for="order in visibleOrders" :key="order.id" class="xl-order-card">
+          <header class="xl-order-head">
             <div>
-              <RouterLink v-if="item.product_id" :to="`/product/${item.product_id}`">{{ item.title }}</RouterLink>
-              <span v-else>{{ item.title }}</span>
-              <span v-if="item.model" class="order-model">型号 {{ item.model }}</span>
+              <span class="xl-order-no">订单号 {{ order.order_no }}</span>
+              <time>{{ formatDate(order.created_at) }}</time>
             </div>
-            <span>{{ formatPrice(item.unit_price ?? item.price.sale) }} × {{ item.quantity }}</span>
-          </li>
-        </ul>
+            <span class="xl-order-status" :class="statusClass(order.status)">{{ order.status_text }}</span>
+          </header>
 
-        <footer class="order-foot">
-          <span class="mock-chip">演示数据</span>
-          <strong>合计 {{ formatPrice(order.total) }}</strong>
-          <span class="order-actions">
+          <RouterLink :to="`/orders/${order.id}`" class="xl-order-items">
+            <div class="xl-order-thumbs">
+              <img
+                v-for="item in order.items.slice(0, 4)"
+                :key="item.sku_id + item.title"
+                :src="mediaUrl(item.image_url)"
+                :alt="item.title"
+                loading="lazy"
+              />
+              <span v-if="order.items.length > 4" class="xl-order-more">+{{ order.items.length - 4 }}</span>
+            </div>
+            <div class="xl-order-desc">
+              <strong>{{ order.items[0]?.title || '订单商品' }}</strong>
+              <span v-if="order.items.length > 1">等 {{ order.items.length }} 种商品</span>
+              <span>共 {{ formatCount(order.item_count) }} 件</span>
+            </div>
+            <div class="xl-order-total">
+              <small>实付</small>
+              <strong>{{ formatPrice(order.total) }}</strong>
+            </div>
+          </RouterLink>
+
+          <footer class="xl-order-actions">
             <button
               v-if="order.status === 'created'"
               type="button"
-              class="btn btn-small"
+              class="xl-btn xl-btn-primary xl-btn-small"
               :disabled="busyId === order.id"
               @click="pay(order)"
             >
-              {{ busyId === order.id ? '处理中…' : '模拟支付' }}
+              去支付
             </button>
             <button
               v-if="order.status === 'created'"
               type="button"
-              class="btn btn-ghost btn-small"
+              class="xl-btn xl-btn-ghost xl-btn-small"
               :disabled="busyId === order.id"
               @click="cancel(order)"
             >
               取消订单
             </button>
-          </span>
-        </footer>
-      </li>
-    </ul>
-
-    <p class="fine-print">
-      演示交易不接真实支付、不发货、不产生资金流；已支付订单不支持取消（演示无退款）。
-    </p>
+            <button
+              v-if="order.status === 'paid'"
+              type="button"
+              class="xl-btn xl-btn-primary xl-btn-small"
+              :disabled="busyId === order.id"
+              @click="remind(order)"
+            >
+              提醒发货
+            </button>
+            <button
+              v-if="order.status === 'shipped'"
+              type="button"
+              class="xl-btn xl-btn-primary xl-btn-small"
+              :disabled="busyId === order.id"
+              @click="receive(order)"
+            >
+              确认收货
+            </button>
+            <button
+              v-if="['paid', 'shipped'].includes(order.status)"
+              type="button"
+              class="xl-btn xl-btn-ghost xl-btn-small"
+              :disabled="busyId === order.id"
+              @click="refund(order)"
+            >
+              申请退款
+            </button>
+            <RouterLink class="xl-text-btn" :to="`/orders/${order.id}`">订单详情</RouterLink>
+          </footer>
+        </article>
+      </div>
+    </div>
   </div>
 </template>

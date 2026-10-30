@@ -105,12 +105,11 @@ onMounted(loadOptions)
   <div class="page section-shell stores-page">
     <header class="page-head">
       <div>
-        <p class="eyebrow">门店与到店服务 · P7 演示</p>
-        <h1>按城市找到体验店，留个联系方式</h1>
+        <p class="eyebrow">门店与到店服务</p>
+        <h1>按城市找到体验店，预约到店体验</h1>
         <p class="page-lead">
-          门店只按城市匹配，系统不会读取你的位置。留资单里的手机号可以自己填，
-          也可以留空——留空时按固定规则生成演示号码，同一个身份、同一组条件每次生成都一样。
-          门店地址与电话都是虚构数据。
+          门店只按城市匹配，系统不会读取你的位置。留下称呼与手机号，
+          就近门店的顾问会联系你，安排体验、量尺与安装咨询。
         </p>
       </div>
     </header>
@@ -154,11 +153,11 @@ onMounted(loadOptions)
         </label>
         <label>
           <span>手机号（可选）</span>
-          <input v-model="phone" maxlength="11" inputmode="numeric" placeholder="留空则生成演示号码" />
+          <input v-model="phone" maxlength="11" inputmode="numeric" placeholder="方便顾问联系你" />
         </label>
       </div>
       <p class="fine-print">
-        提交后只写一张演示留资单（is_mock=true），不会真的联系你，也不会发短信。
+        提交即表示同意门店顾问通过电话或短信与你联系，仅用于本次到店服务。
       </p>
       <button type="submit" class="btn" :disabled="submitting || !city">
         {{ submitting ? '提交中…' : '提交留资' }}
@@ -175,7 +174,6 @@ onMounted(loadOptions)
       </dl>
       <p class="fine-print">
         工作台可以看到这条记录（手机号脱敏展示），门店会按登记的方式联系你。
-        这是演示数据，不会真正外呼。
       </p>
       <div class="lead-actions">
         <button type="button" class="btn-ghost" @click="lead = null">再留一次</button>

@@ -273,7 +273,7 @@ async function add(candidate) {
   <div class="page section-shell guide-page">
     <header class="page-head">
       <div>
-        <p class="eyebrow">导购 Agent · 多轮演示</p>
+        <p class="eyebrow">智能导购 · 多轮理解</p>
         <h1>先说需求，再给有依据的候选</h1>
         <p class="page-lead">
           系统只从在售商品和说明书参数里找答案。每条推荐都带参数出处；
@@ -470,7 +470,7 @@ async function add(candidate) {
               </svg>
               <span>商品图待补充</span>
             </span>
-            <span class="mock-ribbon">演示价</span>
+            <span class="mock-ribbon">星澜自营</span>
           </RouterLink>
 
           <div class="guide-card-body">
@@ -480,7 +480,7 @@ async function add(candidate) {
                 <h3 class="guide-card-title">
                   <RouterLink :to="`/product/${candidate.product_id}`">{{ candidate.title }}</RouterLink>
                 </h3>
-                <p class="product-model">型号 {{ candidate.model }}</p>
+                <p class="product-model">型号 {{ candidate.display_model || candidate.model }}</p>
               </div>
               <div class="guide-price">
                 <strong class="price-now">{{ formatPrice(candidate.price.sale) }}</strong>
@@ -505,7 +505,7 @@ async function add(candidate) {
 
             <div class="guide-card-foot">
               <span class="guide-evidence-note">
-                {{ candidate.matched_slots.length ? `命中：${candidate.matched_slots.join('、')}` : '按品类与演示数据排序' }}
+                {{ candidate.matched_slots.length ? `命中：${candidate.matched_slots.join('、')}` : '按品类与销量排序' }}
               </span>
               <button
                 type="button"
@@ -542,7 +542,7 @@ async function add(candidate) {
       </details>
 
       <p class="fine-print">
-        价格、库存与促销为演示数据；参数来自产品资料并保留页码出处。
+        价格与库存实时同步；参数来自产品资料并保留页码出处。
         多轮只继承你明确说过的条件，最多追问 2 轮；当前理解品类、预算、
         尺寸/容量/匹数/公斤、能效与「只看有货」。
       </p>

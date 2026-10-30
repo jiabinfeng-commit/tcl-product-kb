@@ -2432,3 +2432,4468 @@ code {
     overflow-x: auto;
   }
 }
+
+/* ============================================================
+   星澜商城 · 门店体验层
+   ------------------------------------------------------------
+   这一层只服务 P9 的新页面（xl-* 前缀），不改动旧页面已在用的
+   .page / .btn / .product-card 等类，避免导购、售后、门店页回归。
+   色彩：深海军蓝做品牌底色，金色做点缀，价格用品牌红保证识别度。
+   ============================================================ */
+:root {
+  --xl-ink: #14213a;
+  --xl-navy: #0c1b30;
+  --xl-blue: #1a5cff;
+  --xl-blue-dark: #0f45cc;
+  --xl-gold: #c79a4b;
+  --xl-mist: #f5f7fb;
+  --xl-line: #e6eaf2;
+  --xl-muted: #6b7688;
+  --xl-red: #e23b4e;
+  --xl-green: #16845b;
+  --xl-radius: 18px;
+  --xl-shadow: 0 18px 50px rgba(15, 35, 70, 0.08);
+}
+
+#app {
+  background: var(--xl-mist);
+}
+
+.xl-shell {
+  width: min(1280px, calc(100% - 48px));
+  margin-inline: auto;
+}
+
+.xl-main {
+  min-height: 60vh;
+  outline: none;
+}
+
+.xl-page {
+  padding-bottom: 72px;
+}
+
+.xl-eyebrow {
+  margin-bottom: 6px;
+  color: var(--xl-gold);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+
+.xl-muted {
+  color: var(--xl-muted);
+  font-size: 13.5px;
+}
+
+.xl-text-link {
+  color: var(--xl-blue);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.xl-text-link:hover {
+  text-decoration: underline;
+}
+
+.xl-text-btn {
+  color: var(--xl-muted);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.xl-text-btn:hover {
+  color: var(--xl-blue);
+}
+
+.xl-stars {
+  color: #e8a33d;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.xl-price strong {
+  color: var(--xl-red);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.xl-price s {
+  margin-left: 6px;
+  color: #9aa3b2;
+  font-size: 12.5px;
+}
+
+/* ---------- 顶部 ---------- */
+.xl-topbar {
+  background: var(--xl-navy);
+  color: rgba(255, 255, 255, 0.74);
+  font-size: 12px;
+}
+
+.xl-topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+}
+
+.xl-topbar-links {
+  display: flex;
+  gap: 22px;
+}
+
+.xl-topbar-links a:hover {
+  color: #fff;
+}
+
+.xl-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: #fff;
+  border-bottom: 1px solid var(--xl-line);
+  box-shadow: 0 6px 24px rgba(15, 35, 70, 0.04);
+}
+
+.xl-header-inner {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  min-height: 82px;
+}
+
+.xl-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+}
+
+.xl-brand-mark {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 14px;
+  background: linear-gradient(140deg, #1a5cff, #0c1b30 85%);
+  color: #f4d08a;
+  font-family: "Songti SC", "STSong", serif;
+  font-size: 22px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.xl-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.xl-brand-text strong {
+  font-size: 22px;
+  letter-spacing: 0.22em;
+  color: var(--xl-ink);
+}
+
+.xl-brand-text small {
+  margin-top: 3px;
+  color: var(--xl-gold);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4em;
+}
+
+.xl-search {
+  display: flex;
+  flex: 1;
+  max-width: 560px;
+  height: 44px;
+  border: 2px solid var(--xl-blue);
+  border-radius: 999px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.xl-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 20px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--xl-ink);
+}
+
+.xl-search button {
+  width: 96px;
+  background: var(--xl-blue);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.xl-search button:hover {
+  background: var(--xl-blue-dark);
+}
+
+.xl-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.xl-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: var(--xl-ink);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.xl-icon-btn:hover {
+  background: var(--xl-mist);
+}
+
+.xl-icon {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: #eef3ff;
+  color: var(--xl-blue);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.xl-cart-count {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--xl-red);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+}
+
+.xl-account {
+  position: relative;
+}
+
+.xl-account-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 50;
+  display: flex;
+  min-width: 168px;
+  flex-direction: column;
+  padding: 8px;
+  border: 1px solid var(--xl-line);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: var(--xl-shadow);
+}
+
+.xl-account-menu a,
+.xl-account-menu button {
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--xl-ink);
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.xl-account-menu a:hover,
+.xl-account-menu button:hover {
+  background: var(--xl-mist);
+  color: var(--xl-blue);
+}
+
+.xl-nav {
+  border-top: 1px solid var(--xl-line);
+}
+
+.xl-nav-inner {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.xl-nav-inner::-webkit-scrollbar {
+  display: none;
+}
+
+.xl-nav-inner a {
+  position: relative;
+  padding: 0 16px;
+  color: var(--xl-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 44px;
+  white-space: nowrap;
+}
+
+.xl-nav-inner a:hover,
+.xl-nav-inner a.is-active {
+  color: var(--xl-blue);
+}
+
+.xl-nav-inner a.is-active::after {
+  position: absolute;
+  right: 16px;
+  bottom: 0;
+  left: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--xl-blue);
+  content: "";
+}
+
+/* ---------- 通用按钮 / 提示 ---------- */
+.xl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 0 22px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: #eef3ff;
+  color: var(--xl-blue);
+  font-size: 14px;
+  font-weight: 700;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.xl-btn:hover {
+  background: #e2ebff;
+}
+
+.xl-btn-primary {
+  background: linear-gradient(135deg, #1a5cff, #0f45cc);
+  color: #fff;
+  box-shadow: 0 10px 22px rgba(26, 92, 255, 0.22);
+}
+
+.xl-btn-primary:hover {
+  background: linear-gradient(135deg, #2a6bff, #154dd4);
+}
+
+.xl-btn-ghost {
+  border-color: var(--xl-line);
+  background: #fff;
+  color: var(--xl-ink);
+}
+
+.xl-btn-ghost:hover {
+  border-color: var(--xl-blue);
+  color: var(--xl-blue);
+}
+
+.xl-btn-light {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  backdrop-filter: blur(8px);
+}
+
+.xl-btn-light:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.xl-btn-small {
+  min-height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.xl-btn-block {
+  width: 100%;
+}
+
+.xl-alert {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid #f3c9ce;
+  border-radius: 10px;
+  background: #fff5f6;
+  color: #b42336;
+  font-size: 13px;
+}
+
+.xl-alert-ok {
+  border-color: #bfe6d4;
+  background: #f0fbf5;
+  color: var(--xl-green);
+}
+
+.xl-loading {
+  padding: 64px 0;
+  color: var(--xl-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.xl-error-box {
+  margin: 32px auto;
+  max-width: 620px;
+  padding: 28px;
+  border: 1px solid #f3c9ce;
+  border-radius: var(--xl-radius);
+  background: #fff;
+  text-align: center;
+}
+
+.xl-error-box p {
+  margin-bottom: 16px;
+  color: #b42336;
+}
+
+.xl-skeleton-hero {
+  padding: 140px 0;
+  color: var(--xl-muted);
+  text-align: center;
+}
+
+.xl-empty {
+  padding: 72px 24px;
+  border: 1px dashed var(--xl-line);
+  border-radius: var(--xl-radius);
+  background: #fff;
+  text-align: center;
+}
+
+.xl-empty-mark {
+  color: #c4ccda;
+  font-size: 38px;
+}
+
+.xl-empty h3 {
+  margin: 8px 0 6px;
+  font-size: 20px;
+}
+
+.xl-empty p {
+  margin-bottom: 18px;
+  color: var(--xl-muted);
+  font-size: 13.5px;
+}
+
+.xl-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 0 6px;
+  color: var(--xl-muted);
+  font-size: 12.5px;
+}
+
+.xl-breadcrumb a:hover {
+  color: var(--xl-blue);
+}
+
+.xl-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 18px 0 26px;
+}
+
+.xl-page-head h1 {
+  font-size: clamp(26px, 3vw, 34px);
+  color: var(--xl-ink);
+}
+
+.xl-page-head-note {
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+/* ---------- 首页 ---------- */
+.xl-section {
+  padding-top: 46px;
+}
+
+.xl-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 286px;
+  gap: 16px;
+  padding-top: 22px;
+}
+
+.xl-hero-main {
+  position: relative;
+  display: flex;
+  min-height: 380px;
+  align-items: center;
+  overflow: hidden;
+  padding: 56px 60px;
+  border-radius: 26px;
+  color: #fff;
+}
+
+.xl-hero-main.theme-ocean {
+  background: radial-gradient(120% 160% at 85% 10%, #2f7bff 0%, #123063 45%, #0a1729 100%);
+}
+
+.xl-hero-main.theme-night {
+  background: radial-gradient(120% 160% at 85% 10%, #5b4bd6 0%, #221c56 48%, #0b1026 100%);
+}
+
+.xl-hero-main.theme-mint {
+  background: radial-gradient(120% 160% at 85% 10%, #18a38f 0%, #0f4f4a 50%, #08262b 100%);
+}
+
+.xl-hero-copy {
+  position: relative;
+  z-index: 2;
+  max-width: 520px;
+}
+
+.xl-hero-copy h1 {
+  margin-bottom: 14px;
+  font-family: "Songti SC", "STSong", serif;
+  font-size: clamp(34px, 4vw, 52px);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.xl-hero-copy p {
+  margin-bottom: 26px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+.xl-hero-art {
+  position: absolute;
+  right: -60px;
+  bottom: -80px;
+  width: 420px;
+  height: 420px;
+}
+
+.xl-orbit {
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 50%;
+}
+
+.xl-orbit::before,
+.xl-orbit::after {
+  position: absolute;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 50%;
+  content: "";
+}
+
+.xl-orbit::before {
+  inset: 58px;
+}
+
+.xl-orbit::after {
+  inset: 118px;
+}
+
+.xl-hero-glyph {
+  position: absolute;
+  inset: 132px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(244, 208, 138, 0.9);
+  font-family: "Songti SC", "STSong", serif;
+  font-size: 96px;
+}
+
+.xl-hero-dots {
+  position: absolute;
+  bottom: 26px;
+  left: 60px;
+  display: flex;
+  gap: 8px;
+}
+
+.xl-hero-dots button {
+  width: 26px;
+  height: 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.xl-hero-dots button[aria-selected="true"] {
+  background: #f4d08a;
+}
+
+.xl-hero-side {
+  display: grid;
+  gap: 16px;
+}
+
+.xl-side-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 26px 26px;
+  border-radius: 22px;
+  color: #fff;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.xl-side-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--xl-shadow);
+}
+
+.xl-side-card strong {
+  font-size: 18px;
+}
+
+.xl-side-card span {
+  font-size: 12.5px;
+  opacity: 0.82;
+}
+
+.side-tv { background: linear-gradient(135deg, #213a63, #0d1b30); }
+.side-ac { background: linear-gradient(135deg, #127b78, #0a3f45); }
+.side-fridge { background: linear-gradient(135deg, #7a5a2c, #3a2a14); }
+
+.xl-category-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px;
+}
+
+.xl-category-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 22px 14px;
+  border: 1px solid var(--xl-line);
+  border-radius: 16px;
+  background: #fff;
+  transition: border-color 0.18s ease, transform 0.18s ease;
+}
+
+.xl-category-chip:hover {
+  border-color: var(--xl-blue);
+  transform: translateY(-2px);
+}
+
+.xl-category-icon {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  place-items: center;
+  border-radius: 50%;
+  background: #eef3ff;
+  color: var(--xl-blue);
+  font-family: "Songti SC", "STSong", serif;
+  font-size: 20px;
+}
+
+.xl-category-chip strong {
+  color: var(--xl-ink);
+  font-size: 14.5px;
+}
+
+.xl-category-chip small {
+  color: var(--xl-muted);
+  font-size: 11.5px;
+}
+
+.xl-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.xl-section-head h2 {
+  font-size: 25px;
+  color: var(--xl-ink);
+}
+
+.xl-flash-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.xl-flash-card {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid var(--xl-line);
+  border-radius: 16px;
+  background: #fff;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.xl-flash-card:hover {
+  border-color: #f0c7cd;
+  box-shadow: var(--xl-shadow);
+}
+
+.xl-flash-card img {
+  width: 86px;
+  height: 86px;
+  flex: none;
+  border-radius: 12px;
+  background: var(--xl-mist);
+  object-fit: contain;
+}
+
+.xl-flash-card h3 {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 4px 0 6px;
+  color: var(--xl-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.xl-flash-tag {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #fff0f2;
+  color: var(--xl-red);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.xl-product-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.xl-product-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.xl-product-grid-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.xl-split-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 40px;
+}
+
+.xl-rank-list {
+  display: grid;
+  gap: 10px;
+}
+
+.xl-rank-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--xl-line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.xl-rank-item:hover {
+  border-color: var(--xl-blue);
+}
+
+.xl-rank-no {
+  width: 22px;
+  color: var(--xl-gold);
+  font-size: 17px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.xl-rank-item img {
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  background: var(--xl-mist);
+  object-fit: contain;
+}
+
+.xl-rank-info {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.xl-rank-info strong {
+  overflow: hidden;
+  color: var(--xl-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xl-rank-info small {
+  color: var(--xl-muted);
+  font-size: 11.5px;
+}
+
+.xl-new-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.xl-new-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--xl-line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.xl-new-card:hover {
+  border-color: var(--xl-blue);
+}
+
+.xl-new-card img {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  background: var(--xl-mist);
+  object-fit: contain;
+}
+
+.xl-new-card strong {
+  overflow: hidden;
+  color: var(--xl-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xl-promise-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+  padding: 26px 30px;
+  border-radius: 18px;
+  background: #fff;
+  border: 1px solid var(--xl-line);
+}
+
+.xl-promise-row div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: center;
+}
+
+.xl-promise-row strong {
+  color: var(--xl-ink);
+  font-size: 14.5px;
+}
+
+.xl-promise-row span {
+  color: var(--xl-muted);
+  font-size: 12px;
+}
+
+/* ---------- 商品卡片 ---------- */
+.xl-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--xl-line);
+  border-radius: var(--xl-radius);
+  background: #fff;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.xl-card:hover {
+  border-color: #cdd9f5;
+  box-shadow: var(--xl-shadow);
+  transform: translateY(-3px);
+}
+
+.xl-card-media {
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: linear-gradient(160deg, #f6f8fc, #eef2f9);
+}
+
+.xl-card-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transition: transform 0.35s ease;
+}
+
+.xl-card:hover .xl-card-media img {
+  transform: scale(1.04);
+}
+
+.xl-image-fallback {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: #b9c2d0;
+  font-size: 14px;
+}
+
+.xl-card-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgba(12, 27, 48, 0.82);
+  color: #f4d08a;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.xl-card-soldout {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgba(20, 33, 58, 0.72);
+  color: #fff;
+  font-size: 10.5px;
+}
+
+.xl-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 14px 16px 16px;
+}
+
+.xl-card-kicker {
+  margin-bottom: 4px;
+  color: var(--xl-muted);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+}
+
+.xl-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  min-height: 40px;
+  color: var(--xl-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.42;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.xl-card-title a:hover {
+  color: var(--xl-blue);
+}
+
+.xl-card-sub {
+  overflow: hidden;
+  margin-top: 4px;
+  color: var(--xl-muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xl-card-meta {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--xl-muted);
+  font-size: 11px;
+}
+
+.xl-card-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 10px;
+}
+
+.xl-add-btn {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: #eef3ff;
+  color: var(--xl-blue);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.xl-add-btn:hover {
+  background: var(--xl-blue);
+  color: #fff;
+}
+
+/* ---------- 列表页 ---------- */
+.xl-list-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 10px 0 22px;
+}
+
+.xl-list-head h1 {
+  font-size: clamp(26px, 3vw, 34px);
+}
+
+.xl-list-keyword {
+  margin-top: 6px;
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+.xl-list-keyword a {
+  color: var(--xl-blue);
+  text-decoration: underline;
+}
+
+.xl-list-summary {
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+.xl-list-summary strong {
+  color: var(--xl-red);
+  font-size: 18px;
+}
+
+.xl-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--xl-line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.xl-sort-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.xl-sort-tabs button {
+  padding: 7px 14px;
+  border-radius: 8px;
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+.xl-sort-tabs button:hover {
+  color: var(--xl-blue);
+}
+
+.xl-sort-tabs button.is-active {
+  background: #eef3ff;
+  color: var(--xl-blue);
+  font-weight: 700;
+}
+
+.xl-price-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.xl-price-filter input {
+  width: 88px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--xl-line);
+  border-radius: 8px;
+  outline: none;
+  font-size: 12.5px;
+}
+
+.xl-price-filter input:focus {
+  border-color: var(--xl-blue);
+}
+
+.xl-price-filter span {
+  color: var(--xl-muted);
+}
+
+.xl-price-filter button {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--xl-ink);
+  color: #fff;
+  font-size: 12.5px;
+}
+
+.xl-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--xl-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.xl-switch input {
+  accent-color: var(--xl-blue);
+}
+
+.xl-pagination {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  padding: 36px 0 6px;
+}
+
+.xl-pagination button {
+  min-width: 36px;
+  height: 36px;
+  border: 1px solid var(--xl-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--xl-ink);
+  font-size: 13px;
+}
+
+.xl-pagination button:hover:not(:disabled) {
+  border-color: var(--xl-blue);
+  color: var(--xl-blue);
+}
+
+.xl-pagination button.is-active {
+  border-color: var(--xl-blue);
+  background: var(--xl-blue);
+  color: #fff;
+}
+
+/* ---------- 详情页 ---------- */
+.xl-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 44px;
+  padding-top: 10px;
+}
+
+.xl-gallery-main {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--xl-line);
+  border-radius: 22px;
+  background: #fff;
+  aspect-ratio: 1;
+}
+
+.xl-gallery-main img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.xl-gallery-tag {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: rgba(12, 27, 48, 0.82);
+  color: #f4d08a;
+  font-size: 11px;
+}
+
+.xl-gallery-thumbs {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.xl-gallery-thumbs button {
+  width: 76px;
+  height: 76px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px var(--xl-line);
+}
+
+.xl-gallery-thumbs button.is-active {
+  border-color: var(--xl-blue);
+}
+
+.xl-gallery-thumbs img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.xl-detail-brand {
+  color: var(--xl-gold);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.xl-detail-info h1 {
+  margin: 8px 0 10px;
+  color: var(--xl-ink);
+  font-size: clamp(24px, 2.6vw, 32px);
+}
+
+.xl-detail-sub {
+  color: var(--xl-muted);
+  font-size: 14px;
+}
+
+.xl-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 14px 0 18px;
+  color: var(--xl-muted);
+  font-size: 12.5px;
+}
+
+.xl-price-box {
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: linear-gradient(120deg, #fff6f7, #fff);
+  border: 1px solid #f6dfe2;
+}
+
+.xl-price-box-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.xl-price-label {
+  color: var(--xl-muted);
+  font-size: 12px;
+}
+
+.xl-price-big {
+  color: var(--xl-red);
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.xl-price-list {
+  color: #9aa3b2;
+  font-size: 13px;
+}
+
+.xl-promo-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.xl-promo-chip {
+  padding: 3px 9px;
+  border: 1px solid #f3c9ce;
+  border-radius: 5px;
+  background: #fff;
+  color: var(--xl-red);
+  font-size: 11px;
+}
+
+.xl-service-line {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0;
+  padding: 0;
+}
+
+.xl-service-line div {
+  display: flex;
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.xl-service-line dt {
+  flex: none;
+  color: var(--xl-muted);
+}
+
+.xl-service-line dd {
+  margin: 0;
+  color: var(--xl-ink);
+}
+
+.xl-buy-row {
+  padding-top: 8px;
+}
+
+.xl-buy-qty {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--xl-muted);
+  font-size: 12.5px;
+}
+
+.xl-stock-note {
+  color: var(--xl-green);
+  font-size: 12px;
+}
+
+.xl-stock-note.is-out {
+  color: var(--xl-red);
+}
+
+.xl-buy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.xl-buy-actions .xl-btn {
+  min-width: 140px;
+  min-height: 48px;
+}
+
+.xl-fav-btn {
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--xl-line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+.xl-fav-btn.is-active {
+  border-color: #f3c9ce;
+  color: var(--xl-red);
+}
+
+.xl-inline-feedback {
+  margin-top: 10px;
+  color: var(--xl-green);
+  font-size: 12.5px;
+}
+
+.xl-detail-tabs {
+  margin-top: 46px;
+}
+
+.xl-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--xl-line);
+}
+
+.xl-tabs button {
+  position: relative;
+  padding: 14px 22px;
+  color: var(--xl-muted);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.xl-tabs button:hover {
+  color: var(--xl-blue);
+}
+
+.xl-tabs button.is-active {
+  color: var(--xl-ink);
+}
+
+.xl-tabs button.is-active::after {
+  position: absolute;
+  right: 20px;
+  bottom: -1px;
+  left: 20px;
+  height: 2px;
+  background: var(--xl-blue);
+  content: "";
+}
+
+.xl-detail-panel {
+  padding: 30px 4px;
+}
+
+.xl-selling-points {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin-bottom: 26px;
+}
+
+.xl-selling-points article {
+  padding: 20px;
+  border: 1px solid var(--xl-line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.xl-selling-points strong {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--xl-ink);
+  font-size: 14.5px;
+}
+
+.xl-selling-points p {
+  color: var(--xl-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.xl-description {
+  margin-bottom: 26px;
+  color: #44506a;
+  font-size: 14px;
+  line-height: 1.9;
+}
+
+.xl-subhead {
+  margin: 26px 0 14px;
+  color: var(--xl-ink);
+  font-size: 17px;
+}
+
+.xl-highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+.xl-highlight-grid div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--xl-line);
+}
+
+.xl-highlight-grid span {
+  color: var(--xl-muted);
+  font-size: 11.5px;
+}
+
+.xl-highlight-grid strong {
+  color: var(--xl-ink);
+  font-size: 14px;
+}
+
+.xl-service-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.xl-service-tags span {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: #eef3ff;
+  color: var(--xl-blue);
+  font-size: 12px;
+}
+
+.xl-spec-table {
+  width: 100%;
+  overflow: hidden;
+  border-collapse: collapse;
+  border-radius: 12px;
+  background: #fff;
+  font-size: 13px;
+}
+
+.xl-spec-table th,
+.xl-spec-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--xl-line);
+  text-align: left;
+}
+
+.xl-spec-table thead th {
+  background: var(--xl-mist);
+  color: var(--xl-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.xl-spec-table tbody th {
+  width: 200px;
+  color: var(--xl-muted);
+  font-weight: 500;
+}
+
+.xl-spec-table a {
+  color: var(--xl-blue);
+}
+
+.xl-review-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 40px;
+  margin-bottom: 22px;
+  padding: 22px 26px;
+  border-radius: 16px;
+  background: #fff;
+  border: 1px solid var(--xl-line);
+}
+
+.xl-review-score {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.xl-review-score strong {
+  color: var(--xl-red);
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.xl-review-score small {
+  color: var(--xl-muted);
+  font-size: 11.5px;
+}
+
+.xl-review-dist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.xl-review-dist button {
+  padding: 5px 12px;
+  border: 1px solid var(--xl-line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--xl-muted);
+  font-size: 12px;
+}
+
+.xl-review-dist button.is-active {
+  border-color: var(--xl-blue);
+  color: var(--xl-blue);
+  background: #eef3ff;
+}
+
+.xl-review-dist span {
+  margin-left: 4px;
+  color: #a3abba;
+}
+
+.xl-review-item {
+  padding: 18px 4px;
+  border-bottom: 1px solid var(--xl-line);
+}
+
+.xl-review-item header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.xl-review-author {
+  color: var(--xl-ink);
+  font-weight: 600;
+}
+
+.xl-review-item time {
+  margin-left: auto;
+  color: #9aa3b2;
+  font-size: 11.5px;
+}
+
+.xl-review-item p {
+  color: #44506a;
+  font-size: 13.5px;
+  line-height: 1.8;
+}
+
+.xl-review-reply {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--xl-mist);
+  color: var(--xl-muted);
+  font-size: 12.5px;
+}
+
+.xl-review-reply strong {
+  color: var(--xl-blue);
+}
+
+.xl-load-more {
+  padding: 22px 0;
+  text-align: center;
+}
+
+/* ---------- 购物车 ---------- */
+.xl-cart-layout,
+.xl-checkout-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 24px;
+  align-items: start;
+}
+
+.xl-cart-list,
+.xl-panel {
+  overflow: hidden;
+  border: 1px solid var(--xl-line);
+  border-radius: var(--xl-radius);
+  background: #fff;
+}
+
+.xl-cart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--xl-line);
+}
+
+.xl-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--xl-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.xl-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--xl-blue);
+}
+
+.xl-check-only {
+  align-self: center;
+}
+
+.xl-cart-item {
+  display: flex;
+  gap: 16px;
+  padding: 20px;
+  border-bottom: 1px solid var(--xl-line);
+}
+
+.xl-cart-item:last-child {
+  border-bottom: 0;
+}
+
+.xl-cart-media {
+  flex: none;
+  width: 104px;
+  height: 104px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--xl-mist);
+}
+
+.xl-cart-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.xl-cart-info {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.xl-cart-title {
+  color: var(--xl-ink);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.xl-cart-title:hover {
+  color: var(--xl-blue);
+}
+
+.xl-cart-spec {
+  margin-top: 4px;
+  color: var(--xl-muted);
+  font-size: 12px;
+}
+
+.xl-cart-warning {
+  margin-top: 4px;
+  color: var(--xl-red);
+  font-size: 12px;
+}
+
+.xl-cart-controls {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+.xl-cart-price {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.xl-cart-price strong {
+  color: var(--xl-red);
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.xl-cart-price span {
+  color: var(--xl-muted);
+  font-size: 11.5px;
+}
+
+.xl-summary {
+  position: sticky;
+  top: 150px;
+  padding: 24px;
+  border: 1px solid var(--xl-line);
+  border-radius: var(--xl-radius);
+  background: #fff;
+}
+
+.xl-summary h2 {
+  margin-bottom: 16px;
+  color: var(--xl-ink);
+  font-size: 18px;
+}
+
+.xl-summary dl {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
+.xl-summary dl div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+.xl-summary dt,
+.xl-summary dd {
+  margin: 0;
+}
+
+.xl-summary dd {
+  color: var(--xl-ink);
+}
+
+.xl-summary-total {
+  padding-top: 12px;
+  border-top: 1px dashed var(--xl-line);
+}
+
+.xl-summary-total dt {
+  color: var(--xl-ink);
+  font-weight: 700;
+}
+
+.xl-summary-total dd {
+  color: var(--xl-red);
+  font-size: 24px;
+  font-weight: 800;
+}
+
+.xl-summary-hint {
+  margin: 12px 0;
+  color: var(--xl-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.xl-summary-back {
+  display: block;
+  margin-top: 12px;
+  color: var(--xl-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.xl-summary-back:hover {
+  color: var(--xl-blue);
+}
+
+.xl-discount {
+  color: var(--xl-red) !important;
+}
+
+/* ---------- 结算 ---------- */
+.xl-checkout-layout {
+  padding-top: 6px;
+}
+
+.xl-checkout-main {
+  display: grid;
+  gap: 18px;
+}
+
+.xl-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--xl-line);
+}
+
+.xl-panel-head h2 {
+  color: var(--xl-ink);
+  font-size: 16.5px;
+}
+
+.xl-panel > .xl-panel-head + * {
+  padding: 20px 22px;
+}
+
+.xl-address-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.xl-address-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 18px;
+  border: 1px solid var(--xl-line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--xl-ink);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.xl-address-card:hover {
+  border-color: #b9cdfb;
+}
+
+.xl-address-card.is-active {
+  border-color: var(--xl-blue);
+  background: #f7faff;
+  box-shadow: inset 0 0 0 1px var(--xl-blue);
+}
+
+.xl-address-card strong {
+  font-size: 13.5px;
+}
+
+.xl-address-card span {
+  color: var(--xl-muted);
+}
+
+.xl-address-card em {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #eef3ff;
+  color: var(--xl-blue);
+  font-size: 10.5px;
+  font-style: normal;
+}
+
+.xl-address-tag {
+  align-self: flex-start;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--xl-mist);
+  color: var(--xl-muted) !important;
+  font-size: 10.5px;
+}
+
+.xl-address-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.xl-address-form {
+  display: grid;
+  gap: 12px;
+  max-width: 760px;
+}
+
+.xl-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.xl-address-form label,
+.xl-form-full,
+.xl-auth-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--xl-muted);
+  font-size: 12px;
+}
+
+.xl-address-form input,
+.xl-address-form select,
+.xl-form-full input,
+.xl-auth-form input {
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--xl-line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--xl-ink);
+  outline: none;
+  font-size: 13.5px;
+}
+
+.xl-address-form input:focus,
+.xl-address-form select:focus,
+.xl-form-full input:focus,
+.xl-auth-form input:focus {
+  border-color: var(--xl-blue);
+  box-shadow: 0 0 0 3px rgba(26, 92, 255, 0.1);
+}
+
+.xl-form-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.xl-checkout-items {
+  display: grid;
+}
+
+.xl-checkout-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--xl-line);
+}
+
+.xl-checkout-item:last-child {
+  border-bottom: 0;
+}
+
+.xl-checkout-item img {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--xl-mist);
+  object-fit: contain;
+}
+
+.xl-checkout-item div {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.xl-checkout-item strong {
+  overflow: hidden;
+  color: var(--xl-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xl-checkout-item div span {
+  color: var(--xl-muted);
+  font-size: 11.5px;
+}
+
+.xl-option-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.xl-option {
+  display: flex;
+  min-width: 160px;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 16px;
+  border: 1px solid var(--xl-line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--xl-muted);
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.xl-option strong {
+  color: var(--xl-ink);
+  font-size: 13px;
+}
+
+.xl-option.is-active {
+  border-color: var(--xl-blue);
+  background: #f7faff;
+}
+
+.xl-coupon-picker {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--xl-line);
+  margin-bottom: 14px;
+}
+
+.xl-coupon-picker > p {
+  margin-bottom: 8px;
+  color: var(--xl-muted);
+  font-size: 12px;
+}
+
+.xl-coupon-list {
+  display: grid;
+  gap: 8px;
+}
+
+.xl-coupon {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 2px 10px;
+  padding: 10px 12px;
+  border: 1px dashed #e0c9a0;
+  border-radius: 10px;
+  background: #fffaf0;
+  text-align: left;
+}
+
+.xl-coupon.is-active {
+  border-color: var(--xl-red);
+  background: #fff5f6;
+  box-shadow: inset 0 0 0 1px var(--xl-red);
+}
+
+.xl-coupon strong {
+  grid-row: span 2;
+  align-self: center;
+  color: var(--xl-red);
+  font-size: 19px;
+}
+
+.xl-coupon span {
+  color: var(--xl-ink);
+  font-size: 12px;
+}
+
+.xl-coupon small {
+  color: var(--xl-muted);
+  font-size: 10.5px;
+}
+
+.xl-checkout-summary {
+  top: 150px;
+}
+
+/* ---------- 订单 ---------- */
+.xl-order-tabs {
+  margin-bottom: 18px;
+}
+
+.xl-order-list {
+  display: grid;
+  gap: 16px;
+}
+
+.xl-order-card {
+  overflow: hidden;
+  border: 1px solid var(--xl-line);
+  border-radius: var(--xl-radius);
+  background: #fff;
+}
+
+.xl-order-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--xl-line);
+  background: #fbfcfe;
+  font-size: 12px;
+}
+
+.xl-order-head div {
+  display: flex;
+  gap: 18px;
+  color: var(--xl-muted);
+}
+
+.xl-order-no {
+  color: var(--xl-ink);
+  font-weight: 600;
+}
+
+.xl-order-status {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--xl-mist);
+  color: var(--xl-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.xl-order-status.is-active {
+  background: #eef3ff;
+  color: var(--xl-blue);
+}
+
+.xl-order-status.is-done {
+  background: #f0fbf5;
+  color: var(--xl-green);
+}
+
+.xl-order-status.is-closed {
+  background: #f4f5f7;
+  color: #8a93a2;
+}
+
+.xl-order-items {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 20px;
+}
+
+.xl-order-thumbs {
+  display: flex;
+  gap: 8px;
+}
+
+.xl-order-thumbs img {
+  width: 68px;
+  height: 68px;
+  border-radius: 10px;
+  background: var(--xl-mist);
+  object-fit: contain;
+}
+
+.xl-order-more {
+  display: grid;
+  width: 68px;
+  height: 68px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--xl-mist);
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+.xl-order-desc {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--xl-muted);
+  font-size: 12px;
+}
+
+.xl-order-desc strong {
+  overflow: hidden;
+  color: var(--xl-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xl-order-total {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.xl-order-total small {
+  color: var(--xl-muted);
+  font-size: 11px;
+}
+
+.xl-order-total strong {
+  color: var(--xl-red);
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.xl-order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--xl-line);
+}
+
+.xl-order-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 10px 0 18px;
+  padding: 28px 32px;
+  border-radius: 20px;
+  background: linear-gradient(120deg, #0c1b30, #193a6b);
+  color: #fff;
+}
+
+.xl-order-hero h1 {
+  margin: 4px 0 8px;
+  font-size: clamp(26px, 3vw, 34px);
+}
+
+.xl-order-hero p:not(.xl-eyebrow) {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+}
+
+.xl-order-hero.status-refunded,
+.xl-order-hero.status-cancelled,
+.xl-order-hero.status-expired {
+  background: linear-gradient(120deg, #2c3442, #4a5464);
+}
+
+.xl-order-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.xl-timeline {
+  display: grid;
+  gap: 18px;
+  margin: 0;
+  padding: 22px 22px 22px 40px;
+  list-style: none;
+  counter-reset: step;
+}
+
+.xl-timeline li {
+  position: relative;
+  display: flex;
+  gap: 14px;
+  padding-left: 18px;
+}
+
+.xl-timeline li::before {
+  position: absolute;
+  top: 8px;
+  bottom: -26px;
+  left: 0;
+  width: 1px;
+  background: var(--xl-line);
+  content: "";
+}
+
+.xl-timeline li:last-child::before {
+  display: none;
+}
+
+.xl-timeline-dot {
+  position: absolute;
+  top: 4px;
+  left: -4px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--xl-blue);
+  box-shadow: 0 0 0 4px #e8efff;
+}
+
+.xl-timeline strong {
+  color: var(--xl-ink);
+  font-size: 13.5px;
+}
+
+.xl-timeline p {
+  color: var(--xl-muted);
+  font-size: 12px;
+}
+
+.xl-timeline time {
+  color: #9aa3b2;
+  font-size: 11px;
+}
+
+.xl-logistics {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 8px 22px 18px;
+  list-style: none;
+}
+
+.xl-logistics li {
+  display: flex;
+  gap: 18px;
+  padding: 12px 0;
+  border-bottom: 1px dashed var(--xl-line);
+}
+
+.xl-logistics li:last-child {
+  border-bottom: 0;
+}
+
+.xl-logistics time {
+  flex: none;
+  width: 132px;
+  color: #9aa3b2;
+  font-size: 11.5px;
+}
+
+.xl-logistics strong {
+  color: var(--xl-ink);
+  font-size: 13px;
+}
+
+.xl-logistics li.is-latest strong {
+  color: var(--xl-blue);
+}
+
+.xl-logistics p {
+  color: var(--xl-muted);
+  font-size: 12px;
+}
+
+.xl-address-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+.xl-address-line strong {
+  color: var(--xl-ink);
+}
+
+.xl-amount-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 16px 22px 22px;
+  border-top: 1px solid var(--xl-line);
+}
+
+.xl-amount-list div {
+  display: flex;
+  justify-content: space-between;
+  color: var(--xl-muted);
+  font-size: 12.5px;
+}
+
+.xl-amount-list dt,
+.xl-amount-list dd {
+  margin: 0;
+}
+
+.xl-amount-list dd {
+  color: var(--xl-ink);
+}
+
+.xl-order-footer-links {
+  display: flex;
+  justify-content: space-between;
+  padding: 22px 4px;
+  color: var(--xl-muted);
+  font-size: 11.5px;
+}
+
+/* ---------- 登录 / 注册 ---------- */
+.xl-auth-page {
+  display: grid;
+  min-height: 70vh;
+  place-items: center;
+  padding: 48px 20px 72px;
+}
+
+.xl-auth-card {
+  width: min(430px, 100%);
+  padding: 34px 34px 28px;
+  border: 1px solid var(--xl-line);
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: var(--xl-shadow);
+}
+
+.xl-auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 26px;
+}
+
+.xl-auth-brand div {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.xl-auth-brand strong {
+  color: var(--xl-ink);
+  font-size: 14px;
+  letter-spacing: 0.08em;
+}
+
+.xl-auth-brand small {
+  color: var(--xl-muted);
+  font-size: 11px;
+}
+
+.xl-auth-card h1 {
+  margin-bottom: 6px;
+  color: var(--xl-ink);
+  font-size: 26px;
+}
+
+.xl-auth-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 22px;
+}
+
+.xl-auth-form .xl-btn {
+  margin-top: 6px;
+  min-height: 46px;
+}
+
+.xl-auth-switch {
+  margin-top: 18px;
+  color: var(--xl-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.xl-auth-back {
+  display: block;
+  margin-top: 16px;
+  color: #9aa3b2;
+  font-size: 12px;
+  text-align: center;
+}
+
+.xl-auth-back:hover {
+  color: var(--xl-blue);
+}
+
+/* ---------- 个人中心 ---------- */
+.xl-account-hero {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 10px 0 20px;
+  padding: 26px 30px;
+  border-radius: 20px;
+  background: linear-gradient(120deg, #0c1b30, #1c3f74);
+  color: #fff;
+}
+
+.xl-avatar {
+  display: grid;
+  width: 62px;
+  height: 62px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(140deg, #f4d08a, #c79a4b);
+  color: #3a2a14;
+  font-family: "Songti SC", "STSong", serif;
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.xl-account-info {
+  flex: 1;
+}
+
+.xl-account-info h1 {
+  margin-bottom: 4px;
+  font-size: 24px;
+}
+
+.xl-account-info p {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12.5px;
+}
+
+.xl-account-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.xl-account-nav {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--xl-line);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.xl-account-nav button,
+.xl-account-nav a {
+  padding: 10px 14px;
+  border-radius: 9px;
+  color: var(--xl-muted);
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.xl-account-nav button:hover,
+.xl-account-nav a:hover {
+  background: var(--xl-mist);
+  color: var(--xl-blue);
+}
+
+.xl-account-nav button.is-active {
+  background: #eef3ff;
+  color: var(--xl-blue);
+  font-weight: 700;
+}
+
+.xl-account-main {
+  min-width: 0;
+}
+
+.xl-account-main .xl-panel > *:not(.xl-panel-head) {
+  padding: 20px 22px;
+}
+
+.xl-account-main .xl-panel-head + .xl-panel-head {
+  border-top: 1px solid var(--xl-line);
+}
+
+.xl-coupon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.xl-coupon-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border: 1px dashed #e0c9a0;
+  border-radius: 12px;
+  background: #fffaf0;
+}
+
+.xl-coupon-card.is-used {
+  opacity: 0.55;
+  filter: grayscale(0.6);
+}
+
+.xl-coupon-card div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.xl-coupon-card strong {
+  color: var(--xl-red);
+  font-size: 22px;
+}
+
+.xl-coupon-card span {
+  color: var(--xl-ink);
+  font-size: 12.5px;
+}
+
+.xl-coupon-card small {
+  color: var(--xl-muted);
+  font-size: 10.5px;
+}
+
+.xl-favorite-wrap {
+  position: relative;
+}
+
+.xl-favorite-remove {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--xl-muted);
+  font-size: 10.5px;
+  box-shadow: 0 2px 8px rgba(15, 35, 70, 0.12);
+}
+
+.xl-favorite-remove:hover {
+  color: var(--xl-red);
+}
+
+/* ---------- 页脚 ---------- */
+.xl-footer {
+  margin-top: 40px;
+  background: var(--xl-navy);
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.xl-footer-promises {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+  padding: 30px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.xl-footer-promises div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.xl-footer-promises strong {
+  color: #f4d08a;
+  font-size: 14px;
+}
+
+.xl-footer-promises span {
+  font-size: 11.5px;
+}
+
+.xl-footer-main {
+  display: flex;
+  justify-content: space-between;
+  gap: 40px;
+  padding: 30px 0 22px;
+}
+
+.xl-footer-brand {
+  margin-bottom: 8px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+.xl-footer-copy {
+  max-width: 560px;
+  font-size: 11.5px;
+  line-height: 1.9;
+}
+
+.xl-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 26px;
+  font-size: 12px;
+}
+
+.xl-footer-links a:hover {
+  color: #f4d08a;
+}
+
+.xl-footer-bottom {
+  padding: 16px 0 24px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 11px;
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1100px) {
+  .xl-product-grid,
+  .xl-flash-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .xl-split-section {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+
+  .xl-detail {
+    gap: 28px;
+  }
+}
+
+@media (max-width: 900px) {
+  .xl-header-inner {
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 14px 0;
+  }
+
+  .xl-search {
+    order: 3;
+    max-width: none;
+    flex-basis: 100%;
+  }
+
+  .xl-hero {
+    grid-template-columns: 1fr;
+  }
+
+  .xl-hero-side {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .xl-hero-main {
+    min-height: 300px;
+    padding: 38px 32px;
+  }
+
+  .xl-hero-glyph {
+    font-size: 68px;
+  }
+
+  .xl-cart-layout,
+  .xl-checkout-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .xl-summary {
+    position: static;
+  }
+
+  .xl-detail {
+    grid-template-columns: 1fr;
+  }
+
+  .xl-account-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .xl-account-nav {
+    display: flex;
+    overflow-x: auto;
+  }
+
+  .xl-account-nav button,
+  .xl-account-nav a {
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 720px) {
+  .xl-shell {
+    width: calc(100% - 28px);
+  }
+
+  .xl-topbar-links span:not(:first-child) {
+    display: none;
+  }
+
+  .xl-product-grid,
+  .xl-product-grid-3,
+  .xl-product-grid-4,
+  .xl-flash-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .xl-hero-side {
+    grid-template-columns: 1fr;
+  }
+
+  .xl-side-card {
+    padding: 18px 20px;
+  }
+
+  .xl-promise-row,
+  .xl-footer-promises {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .xl-flash-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .xl-filter-bar {
+    gap: 10px;
+  }
+
+  .xl-price-filter {
+    margin-left: 0;
+  }
+
+  .xl-cart-item {
+    flex-wrap: wrap;
+  }
+
+  .xl-cart-price {
+    width: 100%;
+    flex-direction: row;
+    justify-content: space-between;
+  }
+
+  .xl-order-items {
+    flex-wrap: wrap;
+  }
+
+  .xl-order-total {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .xl-footer-main {
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .xl-hero-dots {
+    left: 32px;
+  }
+
+  .xl-spec-table tbody th {
+    width: 120px;
+  }
+
+  .xl-logistics li {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .xl-logistics time {
+    width: auto;
+  }
+}
+
+/* ============================================================
+   DJI DESIGN.md 视觉层（P9 UI 改版试验）
+   ------------------------------------------------------------
+   设计来源：docs/design-md/dji/DESIGN.md
+   核心规则：
+   · 白色画布 + fog(#f5f5f5) 产品瓦片，瓦片直角、白色细缝；
+   · 全站只用一个行动蓝 #0060ef，所有主按钮是胶囊形；
+   · 文字用 ink 三级透明度，不用纯黑；橙色只做小号等级标签；
+   · 卡片不投影，只有浮层/吸底栏允许轻投影；
+   · 字体 Open Sans，标题 600 字重，负字距。
+   这一层只覆盖 xl-* 商城页面，不改导购/售后旧页面的 .page 样式。
+   ============================================================ */
+:root {
+  --xl-ink: #262626;
+  --xl-navy: #272727;
+  --xl-blue: #0060ef;
+  --xl-blue-dark: #0052cc;
+  --xl-gold: #be4e04;
+  --xl-mist: #f7f9fa;
+  --xl-line: #e8e8e8;
+  --xl-muted: #8c8c8c;
+  --xl-red: #f5222d;
+  --xl-green: #167a53;
+  --xl-radius: 0px;
+  --xl-shadow: 0 8px 16px rgba(0, 0, 0, 0.1);
+  --xl-fog: #f5f5f5;
+  --xl-panel: #f6f8f9;
+  --xl-announce: #fafafa;
+  --xl-card-border: #d9d9d9;
+  --xl-tint: #deeafd;
+  color: var(--xl-ink);
+  font-family: "Open Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    system-ui, sans-serif;
+}
+
+body {
+  background: #fff;
+  color: var(--xl-ink);
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+
+#app {
+  background: #fff;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.xl-shell {
+  width: min(1200px, calc(100% - 64px));
+}
+
+.xl-page {
+  padding-bottom: 64px;
+}
+
+.xl-eyebrow {
+  margin-bottom: 8px;
+  color: var(--xl-gold);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.xl-muted {
+  color: var(--xl-muted);
+  font-size: 14px;
+  letter-spacing: -0.02em;
+}
+
+.xl-text-link {
+  color: var(--xl-blue);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.xl-text-btn {
+  font-size: 14px;
+}
+
+.xl-price strong {
+  color: var(--xl-ink);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.xl-price s {
+  margin-left: 8px;
+  color: var(--xl-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.xl-stars {
+  color: #fa8c16;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* ---------- 顶部：公告条 32px + 白色导航 64px ---------- */
+.xl-topbar {
+  background: var(--xl-announce);
+  border-bottom: 1px solid var(--xl-line);
+  color: var(--xl-ink);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.xl-topbar-inner {
+  min-height: 32px;
+}
+
+.xl-topbar-links {
+  color: var(--xl-muted);
+}
+
+.xl-header {
+  background: #fff;
+  border-bottom: 1px solid var(--xl-line);
+  backdrop-filter: none;
+}
+
+.xl-header-inner {
+  min-height: 64px;
+  gap: 32px;
+}
+
+.xl-brand {
+  gap: 12px;
+}
+
+.xl-brand-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 0;
+  background: var(--xl-ink);
+  color: #fff;
+  font-family: "Open Sans", "PingFang SC", sans-serif;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.xl-brand-text strong {
+  color: var(--xl-ink);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.xl-brand-text small {
+  color: var(--xl-muted);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.32em;
+}
+
+.xl-search {
+  max-width: 520px;
+  height: 40px;
+  padding: 0 4px 0 18px;
+  border: 1px solid #d4d7d9;
+  border-radius: 999px;
+  background: #fff;
+}
+
+.xl-search input {
+  padding: 0;
+  color: var(--xl-ink);
+  font-size: 14px;
+  letter-spacing: -0.02em;
+}
+
+.xl-search button {
+  width: auto;
+  height: 32px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--xl-ink);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.xl-search button:hover {
+  background: #000;
+}
+
+.xl-header-actions {
+  gap: 4px;
+}
+
+.xl-icon-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: var(--xl-ink);
+  font-size: 13px;
+  letter-spacing: -0.02em;
+}
+
+.xl-icon-btn:hover {
+  background: var(--xl-fog);
+  color: var(--xl-ink);
+}
+
+.xl-icon {
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  color: var(--xl-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.xl-cart-count {
+  top: 0;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  background: var(--xl-blue);
+  font-size: 9px;
+  line-height: 16px;
+}
+
+.xl-account-menu {
+  padding: 6px;
+  border-radius: 8px;
+  border-color: var(--xl-line);
+  box-shadow: var(--xl-shadow);
+}
+
+.xl-account-menu a,
+.xl-account-menu button {
+  border-radius: 4px;
+  font-size: 14px;
+}
+
+.xl-account-menu a:hover,
+.xl-account-menu button:hover {
+  background: var(--xl-fog);
+  color: var(--xl-ink);
+}
+
+.xl-nav {
+  border-top: 0;
+}
+
+.xl-nav-inner {
+  min-height: 46px;
+  gap: 8px;
+}
+
+.xl-nav-inner a {
+  padding: 0 14px;
+  color: var(--xl-ink);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 46px;
+  letter-spacing: -0.02em;
+}
+
+.xl-nav-inner a:hover,
+.xl-nav-inner a.is-active {
+  color: var(--xl-ink);
+}
+
+.xl-nav-inner a.is-active::after {
+  right: 14px;
+  left: 14px;
+  height: 2px;
+  border-radius: 0;
+  background: var(--xl-ink);
+}
+
+/* ---------- 按钮：单一行动蓝 + 胶囊 ---------- */
+.xl-btn {
+  min-height: 40px;
+  padding: 0 20px;
+  border-radius: 999px;
+  background: var(--xl-fog);
+  color: var(--xl-ink);
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+
+.xl-btn:hover {
+  background: #ececec;
+}
+
+.xl-btn-primary {
+  background: var(--xl-blue);
+  color: #fff;
+  box-shadow: none;
+}
+
+.xl-btn-primary:hover {
+  background: var(--xl-blue-dark);
+}
+
+.xl-btn-ghost {
+  border: 1px solid var(--xl-ink);
+  background: transparent;
+  color: var(--xl-ink);
+}
+
+.xl-btn-ghost:hover {
+  border-color: var(--xl-ink);
+  background: var(--xl-ink);
+  color: #fff;
+}
+
+.xl-btn-light {
+  border: 1px solid var(--xl-ink);
+  background: transparent;
+  color: var(--xl-ink);
+  backdrop-filter: none;
+}
+
+.xl-btn-light:hover {
+  background: var(--xl-ink);
+  color: #fff;
+}
+
+.xl-btn-small {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+/* ---------- 首页：fog 产品瓦片 + 直角 + 白色细缝 ---------- */
+.xl-section {
+  padding-top: 56px;
+}
+
+.xl-hero {
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 16px;
+  padding-top: 24px;
+}
+
+.xl-hero-main,
+.xl-hero-main.theme-ocean,
+.xl-hero-main.theme-night,
+.xl-hero-main.theme-mint {
+  min-height: 420px;
+  padding: 56px 56px;
+  border-radius: 0;
+  background: var(--xl-fog);
+  color: var(--xl-ink);
+}
+
+.xl-hero-copy {
+  max-width: 480px;
+}
+
+.xl-hero-copy .xl-eyebrow {
+  color: var(--xl-gold);
+}
+
+.xl-hero-copy h1 {
+  margin-bottom: 16px;
+  color: var(--xl-ink);
+  font-family: "Open Sans", "PingFang SC", sans-serif;
+  font-size: clamp(32px, 3.6vw, 46px);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.xl-hero-copy p {
+  margin-bottom: 28px;
+  color: var(--xl-muted);
+  font-size: 16px;
+  line-height: 1.6;
+  letter-spacing: -0.02em;
+}
+
+.xl-hero-art {
+  right: 24px;
+  bottom: 0;
+  width: 46%;
+  height: 92%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.xl-hero-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+}
+
+.xl-hero-dots {
+  bottom: 24px;
+  left: 56px;
+  gap: 6px;
+}
+
+.xl-hero-dots button {
+  width: 24px;
+  height: 2px;
+  border-radius: 0;
+  background: #c9c9c9;
+}
+
+.xl-hero-dots button[aria-selected="true"] {
+  background: var(--xl-ink);
+}
+
+.xl-hero-side {
+  gap: 16px;
+}
+
+.xl-side-card {
+  gap: 8px;
+  padding: 28px 26px;
+  border-radius: 0;
+  background: var(--xl-fog);
+  color: var(--xl-ink);
+  transition: background 0.18s ease;
+}
+
+.xl-side-card:hover {
+  transform: none;
+  box-shadow: none;
+  background: #ececec;
+}
+
+.xl-side-card strong {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.xl-side-card span {
+  color: var(--xl-muted);
+  font-size: 13px;
+  opacity: 1;
+}
+
+.side-tv {
+  background: var(--xl-ink);
+  color: #fff;
+}
+
+.side-tv span {
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.side-tv:hover {
+  background: #000;
+}
+
+.side-ac,
+.side-fridge {
+  background: var(--xl-fog);
+}
+
+.xl-category-row {
+  gap: 1px;
+  padding: 1px;
+  background: var(--xl-line);
+}
+
+.xl-category-chip {
+  gap: 10px;
+  padding: 24px 14px;
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-announce);
+  transition: background 0.18s ease;
+}
+
+.xl-category-chip:hover {
+  border-color: transparent;
+  background: var(--xl-fog);
+  transform: none;
+}
+
+.xl-category-icon {
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
+  color: var(--xl-ink);
+  font-family: "Open Sans", "PingFang SC", sans-serif;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.xl-category-chip strong {
+  color: var(--xl-ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.xl-category-chip small {
+  color: var(--xl-muted);
+  font-size: 12px;
+}
+
+.xl-section-head {
+  margin-bottom: 24px;
+}
+
+.xl-section-head h2 {
+  color: var(--xl-ink);
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.xl-flash-grid {
+  gap: 16px;
+}
+
+.xl-flash-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-fog);
+  transition: background 0.18s ease;
+}
+
+.xl-flash-card:hover {
+  border-color: transparent;
+  box-shadow: none;
+  background: #ececec;
+}
+
+.xl-flash-card > div {
+  order: 1;
+  padding: 22px 22px 8px;
+}
+
+.xl-flash-card img {
+  order: 2;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1.15;
+  margin-top: auto;
+  padding: 0 14px 14px;
+  border-radius: 0;
+  background: transparent;
+  object-fit: contain;
+}
+
+.xl-flash-card h3 {
+  margin: 6px 0 10px;
+  color: var(--xl-ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+
+.xl-flash-tag {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--xl-gold);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.xl-product-grid {
+  gap: 16px;
+}
+
+.xl-split-section {
+  gap: 48px;
+}
+
+.xl-rank-list {
+  gap: 1px;
+  background: var(--xl-line);
+}
+
+.xl-rank-item {
+  gap: 16px;
+  padding: 16px 20px;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+}
+
+.xl-rank-item:hover {
+  background: var(--xl-fog);
+}
+
+.xl-rank-no {
+  color: var(--xl-gold);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.xl-rank-item img {
+  border-radius: 0;
+  background: var(--xl-fog);
+}
+
+.xl-rank-info strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.xl-new-grid {
+  gap: 1px;
+  background: var(--xl-line);
+}
+
+.xl-new-card {
+  gap: 10px;
+  padding: 18px;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+}
+
+.xl-new-card:hover {
+  background: var(--xl-fog);
+}
+
+.xl-new-card img {
+  border-radius: 0;
+  background: var(--xl-fog);
+}
+
+.xl-new-card strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.xl-promise-row {
+  gap: 24px;
+  padding: 40px 24px;
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-announce);
+}
+
+.xl-promise-row strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.xl-promise-row span {
+  font-size: 13px;
+}
+
+/* ---------- 商品卡：文字在上、渲染图在下，直角 fog 瓦片 ---------- */
+.xl-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-fog);
+  transition: background 0.2s ease;
+}
+
+.xl-card:hover {
+  border-color: transparent;
+  background: #ececec;
+  box-shadow: none;
+  transform: none;
+}
+
+.xl-card-media {
+  order: 2;
+  aspect-ratio: 1.2;
+  margin-top: auto;
+  background: transparent;
+}
+
+.xl-card-media img {
+  padding: 0 16px 16px;
+  transition: transform 0.35s ease;
+}
+
+.xl-card:hover .xl-card-media img {
+  transform: scale(1.02);
+}
+
+.xl-card-body {
+  order: 1;
+  padding: 22px 22px 8px;
+}
+
+.xl-card-kicker {
+  margin-bottom: 6px;
+  color: var(--xl-muted);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.xl-card-title {
+  min-height: 44px;
+  color: var(--xl-ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+
+.xl-card-title a:hover {
+  color: var(--xl-blue);
+}
+
+.xl-card-sub {
+  margin-top: 6px;
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+.xl-card-meta {
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.xl-card-foot {
+  padding-top: 12px;
+}
+
+.xl-add-btn {
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--xl-tint);
+  color: var(--xl-blue);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.xl-add-btn:hover {
+  background: var(--xl-blue);
+  color: #fff;
+}
+
+.xl-card-badge,
+.xl-card-soldout {
+  border-radius: 0;
+  background: rgba(38, 38, 38, 0.86);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.xl-card-badge {
+  color: #ffb27a;
+}
+
+/* ---------- 列表页：白底、细线、方角 ---------- */
+.xl-breadcrumb {
+  color: var(--xl-muted);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.xl-breadcrumb a:hover {
+  color: var(--xl-blue);
+}
+
+.xl-page-head h1 {
+  color: var(--xl-ink);
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.xl-page-head-note {
+  color: var(--xl-muted);
+  font-size: 14px;
+}
+
+.xl-filter-bar,
+.xl-list-head {
+  border-color: var(--xl-line);
+  border-radius: 0;
+  background: #fff;
+}
+
+.xl-sort-tabs button,
+.xl-switch {
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.xl-sort-tabs button.is-active {
+  background: var(--xl-ink);
+  color: #fff;
+}
+
+.xl-pagination button {
+  border-radius: 999px;
+}
+
+.xl-pagination button.is-active {
+  background: var(--xl-ink);
+  color: #fff;
+}
+
+/* ---------- 详情页：左侧 fog 画廊 + 右侧购买栏 ---------- */
+.xl-detail {
+  gap: 56px;
+}
+
+.xl-gallery-main {
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-fog);
+}
+
+.xl-gallery-tag {
+  border-radius: 0;
+  background: var(--xl-ink);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.xl-gallery-thumbs button {
+  border: 1px solid var(--xl-card-border);
+  border-radius: 0;
+  background: var(--xl-fog);
+  box-shadow: none;
+}
+
+.xl-gallery-thumbs button.is-active {
+  border: 2px solid var(--xl-blue);
+}
+
+.xl-detail-brand {
+  color: var(--xl-gold);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.xl-detail-info h1 {
+  margin: 10px 0 12px;
+  color: var(--xl-ink);
+  font-size: clamp(28px, 2.8vw, 36px);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.xl-detail-sub {
+  color: var(--xl-muted);
+  font-size: 15px;
+}
+
+.xl-detail-meta {
+  gap: 18px;
+  margin: 16px 0 24px;
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+.xl-price-box {
+  padding: 20px 24px;
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-panel);
+}
+
+.xl-price-label {
+  color: var(--xl-muted);
+  font-size: 13px;
+}
+
+.xl-price-big {
+  color: var(--xl-ink);
+  font-size: 36px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.xl-price-list {
+  color: var(--xl-muted);
+  font-size: 14px;
+}
+
+.xl-promo-chip {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--xl-tint);
+  color: var(--xl-blue);
+  font-size: 12px;
+}
+
+.xl-service-line {
+  gap: 10px;
+  margin: 22px 0;
+}
+
+.xl-service-line div {
+  font-size: 13px;
+}
+
+.xl-service-line dt {
+  color: var(--xl-muted);
+}
+
+.xl-service-line dd {
+  color: var(--xl-ink);
+}
+
+.xl-buy-qty {
+  font-size: 13px;
+}
+
+.xl-stock-note {
+  color: var(--xl-green);
+  font-size: 13px;
+}
+
+.xl-buy-actions {
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.xl-buy-actions .xl-btn {
+  min-height: 48px;
+  padding: 0 32px;
+}
+
+.xl-fav-btn {
+  min-height: 48px;
+  padding: 0 22px;
+  border: 1px solid var(--xl-ink);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--xl-ink);
+  font-size: 15px;
+}
+
+.xl-fav-btn.is-active {
+  border-color: var(--xl-blue);
+  color: var(--xl-blue);
+}
+
+.xl-detail-tabs {
+  margin-top: 56px;
+}
+
+.xl-tabs {
+  gap: 0;
+  border-bottom: 1px solid var(--xl-line);
+}
+
+.xl-tabs button {
+  padding: 16px 24px;
+  color: var(--xl-muted);
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.xl-tabs button:hover {
+  color: var(--xl-ink);
+}
+
+.xl-tabs button.is-active {
+  color: var(--xl-ink);
+  font-weight: 600;
+}
+
+.xl-tabs button.is-active::after {
+  right: 24px;
+  left: 24px;
+  height: 2px;
+  background: var(--xl-ink);
+}
+
+.xl-highlight-grid,
+.xl-selling-points {
+  gap: 1px;
+  background: var(--xl-line);
+}
+
+.xl-highlight-grid > *,
+.xl-selling-points > * {
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-panel);
+}
+
+.xl-spec-table {
+  border-radius: 0;
+  background: var(--xl-line);
+}
+
+.xl-spec-table th,
+.xl-spec-table td {
+  background: #fff;
+}
+
+.xl-review-summary,
+.xl-review-item {
+  border-radius: 0;
+  border-color: var(--xl-line);
+  background: #fff;
+}
+
+/* ---------- 购物车 / 结算 / 订单 / 账户：面板化 ---------- */
+.xl-cart-item,
+.xl-checkout-item,
+.xl-order-card,
+.xl-address-card,
+.xl-auth-card,
+.xl-account-hero,
+.xl-coupon-card,
+.xl-panel,
+.xl-summary,
+.xl-checkout-summary,
+.xl-order-hero {
+  border: 1px solid var(--xl-line);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: none;
+}
+
+.xl-cart-media,
+.xl-checkout-item img,
+.xl-order-thumbs img,
+.xl-favorite-wrap img {
+  border-radius: 0;
+  background: var(--xl-fog);
+}
+
+.xl-cart-layout,
+.xl-checkout-layout,
+.xl-account-layout {
+  gap: 28px;
+}
+
+.xl-summary,
+.xl-checkout-summary {
+  background: var(--xl-panel);
+  border: 0;
+}
+
+.xl-summary-total strong,
+.xl-summary-total {
+  color: var(--xl-ink);
+}
+
+.xl-summary-total strong {
+  font-size: 28px;
+  font-weight: 600;
+}
+
+.xl-order-status {
+  border-radius: 999px;
+}
+
+.xl-order-tabs,
+.xl-tabs {
+  border-color: var(--xl-line);
+}
+
+.xl-order-head {
+  border-bottom: 1px solid var(--xl-line);
+}
+
+.xl-order-actions .xl-btn,
+.xl-address-actions .xl-btn {
+  border-radius: 999px;
+}
+
+.xl-auth-page {
+  background: var(--xl-announce);
+}
+
+.xl-auth-card {
+  border: 0;
+  background: #fff;
+}
+
+.xl-auth-card h1 {
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.xl-avatar {
+  border-radius: 0;
+  background: var(--xl-ink);
+  color: #fff;
+}
+
+.xl-account-nav a,
+.xl-account-nav button {
+  border-radius: 0;
+}
+
+.xl-account-nav a.is-active,
+.xl-account-nav button.is-active {
+  border-left: 2px solid var(--xl-blue);
+  background: var(--xl-panel);
+  color: var(--xl-ink);
+}
+
+/* ---------- 表单：方角输入 + 蓝色焦点 ---------- */
+.xl-form-grid input,
+.xl-form-grid select,
+.xl-form-grid textarea,
+.xl-address-form input,
+.xl-address-form select,
+.xl-auth-form input,
+.xl-coupon-picker input {
+  min-height: 40px;
+  border: 1px solid #d4d7d9;
+  border-radius: 4px;
+  background: #fff;
+  color: var(--xl-ink);
+  font-size: 14px;
+}
+
+.xl-form-grid input:focus,
+.xl-form-grid select:focus,
+.xl-form-grid textarea:focus,
+.xl-address-form input:focus,
+.xl-auth-form input:focus {
+  border-color: var(--xl-blue);
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(0, 96, 239, 0.15);
+}
+
+/* ---------- 页脚：DJI 炭黑 ---------- */
+.xl-footer {
+  margin-top: 64px;
+  background: var(--xl-navy);
+  color: #b3b3b3;
+}
+
+.xl-footer-promises {
+  gap: 24px;
+  padding: 32px 0;
+  border-bottom: 1px solid #414141;
+}
+
+.xl-footer-promises strong {
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.xl-footer-promises span {
+  font-size: 12px;
+  color: #b3b3b3;
+}
+
+.xl-footer-main {
+  padding: 32px 0 24px;
+}
+
+.xl-footer-brand {
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+.xl-footer-copy {
+  color: #b3b3b3;
+  font-size: 12px;
+}
+
+.xl-footer-links {
+  font-size: 12px;
+}
+
+.xl-footer-links a:hover {
+  color: #fff;
+}
+
+.xl-footer-bottom {
+  border-top: 1px solid #414141;
+  color: #8c8c8c;
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1024px) {
+  .xl-hero {
+    grid-template-columns: minmax(0, 1fr) 240px;
+  }
+
+  .xl-hero-main {
+    padding: 40px 36px;
+  }
+
+  .xl-product-grid,
+  .xl-product-grid-4 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 820px) {
+  .xl-shell {
+    width: calc(100% - 32px);
+  }
+
+  .xl-topbar-links span:not(:last-child) {
+    display: none;
+  }
+
+  .xl-header-inner {
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 12px 0;
+  }
+
+  .xl-search {
+    order: 3;
+    max-width: none;
+    width: 100%;
+  }
+
+  .xl-hero {
+    grid-template-columns: 1fr;
+  }
+
+  .xl-hero-side {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .xl-hero-main {
+    min-height: 360px;
+  }
+
+  .xl-hero-art {
+    width: 50%;
+    opacity: 0.9;
+  }
+
+  .xl-flash-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .xl-product-grid,
+  .xl-product-grid-3,
+  .xl-product-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .xl-split-section {
+    grid-template-columns: 1fr;
+    gap: 40px;
+  }
+
+  .xl-detail {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+
+  .xl-cart-layout,
+  .xl-checkout-layout,
+  .xl-account-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .xl-footer-promises {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .xl-header-actions .xl-icon-btn > span:not(.xl-icon):not(.xl-cart-count) {
+    display: none;
+  }
+
+  .xl-hero-main {
+    min-height: 320px;
+    padding: 32px 24px;
+  }
+
+  .xl-hero-art {
+    right: -18px;
+    width: 58%;
+  }
+
+  .xl-hero-side {
+    grid-template-columns: 1fr;
+  }
+
+  .xl-category-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .xl-flash-grid,
+  .xl-product-grid,
+  .xl-product-grid-3,
+  .xl-product-grid-4 {
+    grid-template-columns: 1fr;
+  }
+
+  .xl-section-head h2,
+  .xl-page-head h1 {
+    font-size: 28px;
+  }
+
+  .xl-footer-promises {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- DJI 细节修正 ---------- */
+/* 商品渲染图自带浅色底，用 multiply 融进 fog 瓦片，避免出现一块块浅蓝矩形。 */
+img[src*="/api/shop/render/"] {
+  mix-blend-mode: multiply;
+}
+
+/* 商品卡角标不再压在渲染图上，标签信息由上方 kicker 承担。 */
+.xl-card-badge {
+  display: none;
+}
+
+/* DJI 门店页的画廊标签放在右上角，不遮挡产品渲染。 */
+.xl-gallery-tag {
+  top: 16px;
+  right: 16px;
+  left: auto;
+}
+
+/* 详情页成对按钮：加入购物车用浅蓝底，立即购买用纯蓝底（DJI store 规则）。 */
+.xl-buy-actions .xl-btn-ghost {
+  border-color: transparent;
+  background: var(--xl-tint);
+  color: var(--xl-blue);
+}
+
+.xl-buy-actions .xl-btn-ghost:hover {
+  border-color: transparent;
+  background: var(--xl-blue);
+  color: #fff;
+}
+
+/* 搜索按钮回到行动蓝，和全站唯一的 CTA 颜色一致。 */
+.xl-search button {
+  background: var(--xl-blue);
+}
+
+.xl-search button:hover {
+  background: var(--xl-blue-dark);
+}
+
+/* 空状态不再用虚线圆角卡片，改成 DJI 的 canvas-soft 方角面板。 */
+.xl-empty {
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-panel);
+}
+
+/* ---------- 导购 / 售后 / 门店 / 登录：老版 `.page` 容器对齐 DJI ---------- */
+
+/* 页面小标签统一为 DJI 的橙色小字，替代原来的高饱和蓝 */
+.page-head .eyebrow,
+.guide-page .eyebrow {
+  color: var(--xl-gold);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+/* 页面主标题与商城页保持同一字重与负字距 */
+.page-head h1 {
+  color: var(--xl-ink);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.page-lead {
+  color: var(--xl-muted);
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+/* 输入区：雾面方角容器替代带阴影的圆角卡 */
+.guide-form {
+  padding: 24px;
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-fog);
+  box-shadow: none;
+}
+
+.guide-form textarea {
+  border: 1px solid var(--xl-card-border);
+  border-radius: 4px;
+  background: #fff;
+}
+
+.guide-form textarea:focus-visible {
+  border-color: var(--xl-blue);
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(0, 96, 239, 0.15);
+}
+
+/* 需求理解方式开关：选中态用墨黑底，和商城排序标签一致 */
+.extractor-toggle {
+  border-color: var(--xl-card-border);
+  background: #fff;
+}
+
+.extractor-toggle button.is-active {
+  background: var(--xl-ink);
+  color: #fff;
+  box-shadow: none;
+}
+
+/* 对话区：浅雾底方角面板，气泡只保留 4px 圆角 */
+.chat-log {
+  padding: 20px;
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-announce);
+}
+
+.chat-bubble {
+  border-color: var(--xl-line);
+  border-radius: 4px;
+}
+
+.chat-msg.is-user .chat-bubble {
+  border-color: transparent;
+  background: var(--xl-tint);
+  color: var(--xl-ink);
+}
+
+/* 结果与分析卡：去掉描边与渐变，统一浅灰面板 */
+.guide-answer {
+  padding: 24px;
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-panel);
+}
+
+.clarify-box {
+  border: 1px solid var(--xl-card-border);
+  border-radius: 0;
+  background: #fff;
+}
+
+/* 标签统一成 DJI 胶囊：浅蓝底 + 蓝字、不加粗 */
+.mode-chip {
+  border-radius: 999px;
+  background: var(--xl-tint);
+  color: var(--xl-blue);
+  font-weight: 400;
+}
+
+/* 示例问题：实线细边胶囊，替代原来的虚线 */
+.example-chip {
+  border: 1px solid var(--xl-card-border);
+  border-radius: 999px;
+  background: #fff;
+}
+
+.example-chip:hover:not(:disabled) {
+  border-color: var(--xl-blue);
+  background: var(--xl-tint);
+  color: var(--xl-blue);
+}
+
+/* 次级按钮：墨黑描边胶囊，和商城页「收藏」按钮一致 */
+.page .btn-ghost {
+  border: 1px solid var(--xl-ink);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--xl-ink);
+}
+
+.page .btn-ghost:hover {
+  border-color: var(--xl-ink);
+  background: var(--xl-ink);
+  color: #fff;
+}
+
+/* 门店与留资卡片：白底细边方角，hover 不抬升 */
+.store-card,
+.lead-form,
+.lead-card {
+  border: 1px solid var(--xl-line);
+  border-radius: 0;
+  background: #fff;
+  box-shadow: none;
+}
+
+.lead-card {
+  background: var(--xl-panel);
+}
+
+/* 通用空态（购物车等）：雾面方角面板，隐藏无意义的点状占位 */
+.empty-state {
+  border: 0;
+  border-radius: 0;
+  background: var(--xl-panel);
+}
+
+.empty-mark,
+.xl-empty-mark {
+  display: none;
+}
+
+/* 登录 / 注册卡：方角白卡 + 细边，去掉浮层阴影 */
+.xl-auth-page {
+  background: #fff;
+}
+
+.xl-auth-card {
+  border: 1px solid var(--xl-line);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 列表计数用墨黑，红色只留给价格类警示 */
+.xl-list-summary strong {
+  color: var(--xl-ink);
+}
+
+/* 老版页面容器与商城页同一栅格：左右留白、最大宽度完全对齐顶部导航 */
+.page.section-shell {
+  width: min(1200px, calc(100% - 64px));
+}
+
+/* 导购/售后不再单独收窄，避免和导航左边缘错位 */
+.guide-page {
+  max-width: none;
+}
+
+/* 页面内容与导航同为 64px 顶距，视觉上连成一条基线 */
+.page-head {
+  padding-top: 24px;
+}
+
+/* 顶栏图标改为线性 SVG：去掉浅蓝圆底，统一 20px、1.5px 描边、跟随文字颜色 */
+.xl-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+}

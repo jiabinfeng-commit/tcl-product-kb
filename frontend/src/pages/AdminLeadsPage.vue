@@ -56,11 +56,11 @@ onMounted(load)
   <div class="page section-shell admin-page">
     <header class="page-head">
       <div>
-        <p class="eyebrow">留资工作台 · P7 演示</p>
-        <h1>到店留资列表</h1>
+        <p class="eyebrow">门店工作台</p>
+        <h1>到店预约列表</h1>
         <p class="page-lead">
-          只读列表，手机号脱敏展示。演示环境没有登录与权限控制；
-          真实接入时需要加上鉴权与操作审计。
+          只读列表，手机号脱敏展示。仅限门店运营人员查看，
+          请勿截图外传或用于本次服务之外的用途。
         </p>
       </div>
       <div class="session-bar">

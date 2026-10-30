@@ -1,41 +1,40 @@
-// 购物车令牌（P5）。服务端购物车用随机 token 定位，归属仍由 X-Demo-User 校验，
-// 前端只把 token 按身份存在本机，避免分享一台电脑时两个身份串车。
-import { currentUserId } from './identity'
+// 购物车令牌。服务端购物车用随机 token 定位，归属由登录身份校验；
+// 前端按「登录用户 / 游客」分别保存，换账号不会串车。
+import { cartOwner } from './identity'
 
-// 键名带 v2：P2 的 `tclshop.cart.v1` 是整份购物车快照，
-// 结构完全不同，不能共用同一个键，否则升级后会把旧数组当成 token 读出来。
-const KEY_PREFIX = 'tclshop.carttoken.v2'
+// 键名带 v3：早期演示版本的键结构不同，不能与旧缓存混读。
+const KEY_PREFIX = 'xl.shop.cart.v3'
 
-/** 某个身份的令牌存储键；默认取当前身份。 */
-export function cartTokenKey(userId = currentUserId.value) {
-  return `${KEY_PREFIX}:${userId}`
+/** 某个归属方的令牌存储键；默认取当前登录用户或 guest。 */
+export function cartTokenKey(owner = cartOwner.value) {
+  return `${KEY_PREFIX}:${owner}`
 }
 
-/** 读取某个身份的购物车令牌；没有或不可读时返回空串。 */
-export function readCartToken(userId = currentUserId.value) {
+/** 读取某个归属方的购物车令牌；没有或不可读时返回空串。 */
+export function readCartToken(owner = cartOwner.value) {
   try {
-    return window.localStorage.getItem(cartTokenKey(userId)) || ''
+    return window.localStorage.getItem(cartTokenKey(owner)) || ''
   } catch {
     return ''
   }
 }
 
-/** 保存令牌；写失败（隐私模式/配额满）不中断演示流程，只是刷新后要重新建车。 */
-export function writeCartToken(token, userId = currentUserId.value) {
+/** 保存令牌；写失败（隐私模式/配额满）只影响刷新后的恢复。 */
+export function writeCartToken(token, owner = cartOwner.value) {
   if (!token) return
   try {
-    window.localStorage.setItem(cartTokenKey(userId), token)
+    window.localStorage.setItem(cartTokenKey(owner), token)
   } catch {
-    // 演示环境不因为本地存储不可写而失败。
+    // 存储不可写不影响本次会话。
   }
 }
 
-/** 删除某个身份的令牌；后端已丢弃该车时调用，避免继续带一个失效 token。 */
-export function clearCartToken(userId = currentUserId.value) {
+/** 删除某个归属方的令牌；后端已丢弃该车时调用，避免继续带失效 token。 */
+export function clearCartToken(owner = cartOwner.value) {
   try {
-    window.localStorage.removeItem(cartTokenKey(userId))
+    window.localStorage.removeItem(cartTokenKey(owner))
   } catch {
-    // 同上：不可写时也不需要报错。
+    // 同上。
   }
 }
 

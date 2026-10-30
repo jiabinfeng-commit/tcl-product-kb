@@ -1,34 +1,46 @@
 <script setup>
-// 首页：品类入口 + 推荐商品 + 数据概览 + 跳转搜索。
-import { onMounted, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
-import { formatPrice, shopApi } from '../api'
+// 首页：横幅、品类入口、限时优惠、精选推荐、口碑与新品。
+// 数据全部来自 GET /api/shop/home，页面只负责布局与交互。
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { formatPrice, mediaUrl, shopApi } from '../api'
 import ProductCard from '../components/ProductCard.vue'
 
-const router = useRouter()
-const categories = ref([]) // 品类卡片
-const featured = ref([])   // 推荐商品（取前 8 个）
-const stats = ref(null)    // 在售型号数/门店数等演示概览
-const loading = ref(true)
-const error = ref('')
-const query = ref('')      // 首页搜索词
+const feed = ref(null)          // 首页聚合数据
+const loading = ref(true)       // 首次加载中
+const error = ref('')           // 加载失败文案
+const bannerIndex = ref(0)      // 当前横幅
+
+/** 当前横幅对象；数据未到时返回空对象，模板用可选链兜底。 */
+const banner = computed(() => feed.value?.banners?.[bannerIndex.value] || {})
 
 /**
- * 首屏数据：品类、推荐商品、概览三请求并行，
- * 任一失败整体进入错误态（首页信息不完整时不如明确提示）。
+ * 首屏右侧的产品渲染图：优先跟随横幅轮播切换，
+ * 精选数据不足时退回第一张，避免出现空白画布。
  */
+const heroProduct = computed(
+  () => feed.value?.featured?.[bannerIndex.value] || feed.value?.featured?.[0] || null,
+)
+
+/** 切换横幅；点击圆点直接跳到对应位置。 */
+function goBanner(index) {
+  bannerIndex.value = index
+}
+
+/** 限时优惠折扣文案：用划线价与售价推导，保留一位小数。 */
+function discount(item) {
+  const list = Number(item.price?.list || 0)
+  const sale = Number(item.price?.sale || 0)
+  if (!list || !sale) return ''
+  return `${(sale / list * 10).toFixed(1)} 折`
+}
+
+/** 加载首页数据；失败时保留错误提示与重试按钮。 */
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [categoryData, productData, statsData] = await Promise.all([
-      shopApi.categories(),
-      shopApi.products({ limit: 8 }),
-      shopApi.stats(),
-    ])
-    categories.value = categoryData.categories
-    featured.value = productData.products
-    stats.value = statsData
+    feed.value = await shopApi.home()
   } catch (err) {
     error.value = err.message
   } finally {
@@ -36,107 +48,182 @@ async function load() {
   }
 }
 
-/** 把搜索词带进列表页路由；空搜索词跳到全部商品。 */
-function search() {
-  const value = query.value.trim()
-  router.push({ name: 'category', query: value ? { q: value } : {} })
-}
-
 onMounted(load)
 </script>
 
 <template>
-  <div class="page">
-    <section class="hero section-shell">
-      <div class="hero-copy">
-        <p class="eyebrow">参数有出处 · 价格有标注</p>
-        <h1>先选对，<br />再买对。</h1>
-        <p class="hero-lead">
-          电视、空调、冰箱、洗衣机、显示器。按真实参数筛选，推荐理由能点回原文；
-          查不到的参数，我们直接说查不到。
-        </p>
+  <div class="xl-page">
+    <div v-if="loading" class="xl-skeleton-hero" aria-live="polite">正在为你挑选好物…</div>
 
-        <form class="hero-search" role="search" @submit.prevent="search">
-          <label class="sr-only" for="home-search">按型号或关键词搜索商品</label>
-          <input
-            id="home-search"
-            v-model="query"
-            type="search"
-            placeholder="试试「55T7E」或「电视」"
-            autocomplete="off"
-          />
-          <button type="submit" class="btn">搜索</button>
-        </form>
+    <div v-else-if="error" class="xl-error-box">
+      <p>{{ error }}</p>
+      <button type="button" class="xl-btn" @click="load">重新加载</button>
+    </div>
 
-        <ul v-if="stats" class="hero-stats" aria-label="商城数据概览">
-          <li><strong>{{ stats.on_sale_skus }}</strong><span>款在售型号</span></li>
-          <li><strong>{{ categories.length }}</strong><span>个品类</span></li>
-          <li><strong>{{ stats.stores }}</strong><span>家演示门店</span></li>
-        </ul>
-      </div>
-
-      <aside class="hero-panel" aria-label="选购原则">
-        <p class="panel-kicker">我们的三条规矩</p>
-        <ol class="rule-list">
-          <li>
-            <strong>查不到 ≠ 不支持</strong>
-            <span>未收录参数如实标注「暂未收录」，不拿相近型号顶替。</span>
-          </li>
-          <li>
-            <strong>每条参数带出处</strong>
-            <span>参数可追到资料名与页码，点开即可核对原文。</span>
-          </li>
-          <li>
-            <strong>演示数据有标记</strong>
-            <span>价格、库存、促销均为模拟值，不冒充真实经营信息。</span>
-          </li>
-        </ol>
-      </aside>
-    </section>
-
-    <section class="section section-shell" aria-labelledby="category-heading">
-      <header class="section-head">
-        <div>
-          <p class="eyebrow">按品类逛</p>
-          <h2 id="category-heading">从你的房间开始</h2>
+    <template v-else>
+      <!-- 首屏横幅 + 品类快捷入口 -->
+      <section class="xl-hero xl-shell" aria-label="商城推荐">
+        <div class="xl-hero-main" :class="`theme-${banner.theme}`">
+          <div class="xl-hero-copy">
+            <p class="xl-eyebrow">XINGLAN HOME</p>
+            <h1>{{ banner.title }}</h1>
+            <p>{{ banner.subtitle }}</p>
+            <RouterLink class="xl-btn xl-btn-light" :to="banner.link">
+              {{ banner.cta }}
+            </RouterLink>
+          </div>
+          <div class="xl-hero-art" aria-hidden="true">
+            <img
+              v-if="heroProduct"
+              :src="mediaUrl(heroProduct.image_url)"
+              :alt="`${heroProduct.title} 商品图`"
+            />
+          </div>
+          <div class="xl-hero-dots" role="tablist" aria-label="推荐横幅">
+            <button
+              v-for="(item, index) in feed.banners"
+              :key="item.id"
+              type="button"
+              role="tab"
+              :aria-selected="index === bannerIndex"
+              :aria-label="item.title"
+              @click="goBanner(index)"
+            />
+          </div>
         </div>
-        <RouterLink to="/category" class="text-link">查看全部商品</RouterLink>
-      </header>
 
-      <p v-if="loading" class="state-note">正在加载品类…</p>
-      <p v-else-if="error" class="state-note is-error">{{ error }}</p>
-      <div v-else class="category-grid">
-        <RouterLink
-          v-for="(category, index) in categories"
-          :key="category.id"
-          :to="`/category/${category.id}`"
-          class="category-card"
-        >
-          <span class="category-index">{{ String(index + 1).padStart(2, '0') }}</span>
-          <span class="category-name">{{ category.name }}</span>
-          <span class="category-meta">{{ category.product_count }} 款 · {{ formatPrice(category.price_min) }} 起</span>
-          <span class="category-arrow" aria-hidden="true">→</span>
-        </RouterLink>
-      </div>
-    </section>
+        <aside class="xl-hero-side" aria-label="服务承诺">
+          <RouterLink to="/category/tv" class="xl-side-card side-tv">
+            <strong>客厅影音</strong>
+            <span>4K 大屏 · 送装一体</span>
+          </RouterLink>
+          <RouterLink to="/category/air_conditioner" class="xl-side-card side-ac">
+            <strong>一级能效空调</strong>
+            <span>静音睡眠 · 新一级</span>
+          </RouterLink>
+          <RouterLink to="/category/refrigerator" class="xl-side-card side-fridge">
+            <strong>风冷无霜冰箱</strong>
+            <span>分区储鲜 · 低噪运行</span>
+          </RouterLink>
+        </aside>
+      </section>
 
-    <section class="section section-shell section-soft" aria-labelledby="featured-heading">
-      <header class="section-head">
-        <div>
-          <p class="eyebrow">精选</p>
-          <h2 id="featured-heading">参数清楚，买得明白</h2>
+      <!-- 品类入口 -->
+      <section class="xl-shell xl-section">
+        <div class="xl-category-row">
+          <RouterLink
+            v-for="category in feed.categories"
+            :key="category.id"
+            :to="`/category/${category.id}`"
+            class="xl-category-chip"
+          >
+            <span class="xl-category-icon" aria-hidden="true">{{ category.name.slice(0, 1) }}</span>
+            <strong>{{ category.name }}</strong>
+            <small>{{ category.product_count }} 款在售</small>
+          </RouterLink>
         </div>
-        <RouterLink to="/category" class="text-link">更多型号</RouterLink>
-      </header>
+      </section>
 
-      <p v-if="loading" class="state-note">正在加载商品…</p>
-      <p v-else-if="error" class="state-note is-error">{{ error }}</p>
-      <div v-else class="product-grid">
-        <ProductCard v-for="product in featured" :key="product.sku_id" :product="product" />
-      </div>
-      <p v-if="!loading && !error" class="fine-print">
-        价格与库存为演示数据（is_mock）；参数与出处来自产品知识库。
-      </p>
-    </section>
+      <!-- 限时优惠 -->
+      <section class="xl-shell xl-section">
+        <div class="xl-section-head">
+          <div>
+            <p class="xl-eyebrow">LIMITED OFFER</p>
+            <h2>限时优惠</h2>
+          </div>
+          <RouterLink class="xl-text-link" to="/category">全部商品 →</RouterLink>
+        </div>
+        <div class="xl-flash-grid">
+          <RouterLink
+            v-for="item in feed.flash"
+            :key="item.product_id"
+            :to="`/product/${item.product_id}`"
+            class="xl-flash-card"
+          >
+            <img :src="mediaUrl(item.image_url)" :alt="item.title" loading="lazy" />
+            <div>
+              <p class="xl-flash-tag">{{ discount(item) }}</p>
+              <h3>{{ item.title }}</h3>
+              <p class="xl-price"><strong>{{ formatPrice(item.price.sale) }}</strong>
+                <s>{{ formatPrice(item.price.list) }}</s>
+              </p>
+            </div>
+          </RouterLink>
+        </div>
+      </section>
+
+      <!-- 精选推荐 -->
+      <section class="xl-shell xl-section">
+        <div class="xl-section-head">
+          <div>
+            <p class="xl-eyebrow">STAR PICKS</p>
+            <h2>星澜精选</h2>
+          </div>
+          <RouterLink class="xl-text-link" to="/category?sort=sales">按销量逛 →</RouterLink>
+        </div>
+        <div class="xl-product-grid">
+          <ProductCard v-for="item in feed.featured" :key="item.product_id" :product="item" />
+        </div>
+      </section>
+
+      <!-- 口碑与新品 -->
+      <section class="xl-shell xl-section xl-split-section">
+        <div>
+          <div class="xl-section-head">
+            <div>
+              <p class="xl-eyebrow">TOP RATED</p>
+              <h2>口碑之选</h2>
+            </div>
+          </div>
+          <div class="xl-rank-list">
+            <RouterLink
+              v-for="(item, index) in feed.top_rated"
+              :key="item.product_id"
+              :to="`/product/${item.product_id}`"
+              class="xl-rank-item"
+            >
+              <span class="xl-rank-no">{{ index + 1 }}</span>
+              <img :src="mediaUrl(item.image_url)" :alt="item.title" loading="lazy" />
+              <span class="xl-rank-info">
+                <strong>{{ item.title }}</strong>
+                <small>★ {{ Number(item.rating).toFixed(1) }} · {{ item.review_count }} 条评价</small>
+              </span>
+              <span class="xl-price"><strong>{{ formatPrice(item.price.sale) }}</strong></span>
+            </RouterLink>
+          </div>
+        </div>
+
+        <div>
+          <div class="xl-section-head">
+            <div>
+              <p class="xl-eyebrow">NEW ARRIVALS</p>
+              <h2>新品上架</h2>
+            </div>
+          </div>
+          <div class="xl-new-grid">
+            <RouterLink
+              v-for="item in feed.new_arrivals.slice(0, 4)"
+              :key="item.product_id"
+              :to="`/product/${item.product_id}`"
+              class="xl-new-card"
+            >
+              <img :src="mediaUrl(item.image_url)" :alt="item.title" loading="lazy" />
+              <strong>{{ item.title }}</strong>
+              <span class="xl-price"><strong>{{ formatPrice(item.price.sale) }}</strong></span>
+            </RouterLink>
+          </div>
+        </div>
+      </section>
+
+      <!-- 服务承诺 -->
+      <section class="xl-shell xl-section">
+        <div class="xl-promise-row">
+          <div><strong>送装一体</strong><span>送货与安装一次上门</span></div>
+          <div><strong>全国联保</strong><span>整机三年质保</span></div>
+          <div><strong>7 天无理由</strong><span>退换货无忧</span></div>
+          <div><strong>以旧换新</strong><span>旧机折价回收</span></div>
+        </div>
+      </section>
+    </template>
   </div>
 </template>

@@ -13,14 +13,28 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..shop import (aftersales, guide, identity, knowledge, leads, order_write,
-                    routing, session, store, toolkit)
+from ..shop import (accounts, aftersales, guide, identity, knowledge, leads,
+                    order_write, routing, session, store, toolkit)
 
 router = APIRouter(prefix="/api/shop", tags=["shop"])
+
+
+def current_user_id(authorization: str | None = Header(None),
+                    x_demo_user: str | None = Header(None,
+                                                      alias="X-Demo-User")) -> str:
+    """统一身份依赖：Bearer 优先，X-Demo-User 兜底。
+
+    令牌存在但无效直接 401——不能悄悄回落到演示用户，否则用户会看到
+    别人的购物车与订单。没带令牌时保持 P4 的演示身份行为，旧脚本零改动。
+    """
+    try:
+        return accounts.resolve_identity(authorization, x_demo_user)["user_id"]
+    except accounts.Unauthorized as exc:
+        raise HTTPException(401, str(exc)) from exc
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MEDIA_DIR = PROJECT_ROOT / "data" / "shop" / "images"
@@ -45,7 +59,8 @@ def products_api(category: str = Query("", max_length=60),
                  max_price: float | None = Query(None, ge=0),
                  in_stock: bool | None = Query(None),
                  limit: int = Query(24, ge=1, le=60),
-                 offset: int = Query(0, ge=0, le=1000000)) -> dict:
+                 offset: int = Query(0, ge=0, le=1000000),
+                 sort: str = Query("default", max_length=20)) -> dict:
     """分页商品列表（只读）。
 
     查询参数：
@@ -56,12 +71,14 @@ def products_api(category: str = Query("", max_length=60),
         in_stock   True 只看有货，False 只看缺货，None 不过滤
         limit      每页条数，1–60
         offset     偏移量，用于分页
+        sort       排序：default / sales / rating / price_asc / price_desc / new
 
     返回 {products, total, limit, offset, notice}；价格区间反序直接 400。
     """
     if min_price is not None and max_price is not None and min_price > max_price:
         raise HTTPException(400, "最低价不能高于最高价")
-    return store.list_products(category, q, min_price, max_price, in_stock, limit, offset)
+    return store.list_products(category, q, min_price, max_price, in_stock,
+                               limit, offset, sort)
 
 
 @router.get("/products/{product_id}")
@@ -125,12 +142,27 @@ class CartQuantityIn(BaseModel):
 class OrderIn(BaseModel):
     """下单入参：购物车令牌可放请求体，也可放 X-Cart-Token 请求头。
 
-    address 为空时由后端回落到 crm_profile 里的演示地址；
-    游客没有档案时地址为空对象，仍可下单（演示环境不校验地址完整性）。
+    address     手填地址（旧接口兼容）；为空时依次尝试 address_id、账户默认地址；
+    address_id  收货地址簿里的地址 id（P9）；
+    coupon_code 优惠券编码，空串表示不用券；
+    payment_method / shipping_method  支付与配送方式，未知值回落到默认；
+    remark      买家留言，最长 200 字。
     """
 
     cart_token: str | None = Field(None, max_length=80)
     address: dict | None = None
+    address_id: int | None = Field(None, ge=1)
+    coupon_code: str = Field("", max_length=60)
+    payment_method: str = Field("wechat", max_length=20)
+    shipping_method: str = Field("standard", max_length=20)
+    remark: str = Field("", max_length=200)
+
+
+class PayIn(BaseModel):
+    """支付入参：方式与渠道都可空，空值沿用订单创建时记录的方式。"""
+
+    method: str | None = Field(None, max_length=20)
+    channel: str | None = Field(None, max_length=20)
 
 
 @router.post("/guide")
@@ -170,21 +202,17 @@ class SessionMessageIn(BaseModel):
 
 
 @router.post("/sessions", status_code=201)
-def create_session_api(x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+def create_session_api(user_id: str = Depends(current_user_id)) -> dict:
     """新建导购会话，返回 session_id、初始状态与欢迎语。
 
-    P4 mock 登录：X-Demo-User 决定会话归属；未知值回落到 demo-user。
-    这不是鉴权——接入真实登录后只需把请求头换成 token 解析。
+    身份来自 Bearer 令牌；离线脚本不带令牌时沿用 X-Demo-User 演示身份。
     """
-    user_id = identity.resolve_user_id(x_demo_user)
     return session.create_session(user_id=user_id)
 
 
 @router.get("/sessions/{session_id}")
-def get_session_api(session_id: str,
-                    x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+def get_session_api(session_id: str, user_id: str = Depends(current_user_id)) -> dict:
     """读取会话与最近消息；不属于当前身份时同样返回 404，避免泄露存在性。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     found = session.get_session(session_id, user_id=user_id)
     if found is None:
         raise HTTPException(404, "未找到这个会话")
@@ -193,13 +221,12 @@ def get_session_api(session_id: str,
 
 @router.post("/sessions/{session_id}/messages")
 def session_message_api(session_id: str, body: SessionMessageIn,
-                        x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+                        user_id: str = Depends(current_user_id)) -> dict:
     """推进一轮多轮导购：继承上一轮约束 → 筛选/检索 → 结构化追问。
 
     message 为空时 Pydantic 直接 422；会话不存在或不属于当前身份 404；
     未知抽取器 400。
     """
-    user_id = identity.resolve_user_id(x_demo_user)
     try:
         result = session.handle_message(session_id, body.message,
                                         limit=body.limit,
@@ -213,9 +240,8 @@ def session_message_api(session_id: str, body: SessionMessageIn,
 
 
 @router.get("/me")
-def me_api(x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+def me_api(user_id: str = Depends(current_user_id)) -> dict:
     """当前身份与演示档案；demo-guest 返回 profile=None（无档案）。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     return {"user_id": user_id, "profile": identity.profile(user_id),
             "users": [{key: user[key] for key in ("id", "name", "note")}
                       for user in identity.DEMO_USERS],
@@ -235,19 +261,16 @@ def _raise_write_error(exc: Exception) -> None:
 
 
 @router.get("/cart")
-def cart_api(x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+def cart_api(user_id: str = Depends(current_user_id),
              x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
     """读取当前身份的购物车；没有令牌返回空车，不创建数据库行。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     return order_write.get_cart(user_id, x_cart_token)
 
 
 @router.post("/cart/items", status_code=201)
-def cart_add_api(body: CartItemIn,
-                 x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+def cart_add_api(body: CartItemIn, user_id: str = Depends(current_user_id),
                  x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
     """加入购物车；首次调用会创建匿名购物车并在响应里返回 cart_token。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     try:
         return order_write.add_item(user_id, x_cart_token, body.sku_id, body.quantity)
     except (order_write.OrderError, LookupError) as exc:
@@ -256,10 +279,9 @@ def cart_add_api(body: CartItemIn,
 
 @router.patch("/cart/items/{item_id}")
 def cart_update_api(item_id: int, body: CartQuantityIn,
-                    x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+                    user_id: str = Depends(current_user_id),
                     x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
     """修改条目数量；quantity=0 等价删除。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     try:
         return order_write.update_item(user_id, x_cart_token, item_id, body.quantity)
     except (order_write.OrderError, LookupError) as exc:
@@ -267,11 +289,9 @@ def cart_update_api(item_id: int, body: CartQuantityIn,
 
 
 @router.delete("/cart/items/{item_id}")
-def cart_remove_api(item_id: int,
-                    x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+def cart_remove_api(item_id: int, user_id: str = Depends(current_user_id),
                     x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
     """删除条目；已不存在时按幂等返回当前购物车。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     try:
         return order_write.remove_item(user_id, x_cart_token, item_id)
     except (order_write.OrderError, LookupError) as exc:
@@ -279,25 +299,26 @@ def cart_remove_api(item_id: int,
 
 
 @router.delete("/cart")
-def cart_clear_api(x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+def cart_clear_api(user_id: str = Depends(current_user_id),
                    x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
     """清空购物车条目，保留令牌本身。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     return order_write.clear_items(user_id, x_cart_token)
 
 
 @router.post("/orders", status_code=201)
-def order_create_api(body: OrderIn,
-                     x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+def order_create_api(body: OrderIn, user_id: str = Depends(current_user_id),
                      x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
-    """从购物车下单：预留库存、写订单快照、清空购物车。
+    """从购物车下单：预留库存、写订单快照、清空已选购物车条目。
 
     幂等键为 (身份, 购物车令牌, 地址哈希)，5 分钟内连点只产生一笔订单。
+    只结算勾选中的条目；地址优先级 address → address_id → 账户默认地址。
     """
-    user_id = identity.resolve_user_id(x_demo_user)
     token = body.cart_token or x_cart_token
     try:
-        return order_write.create_order(user_id, token, body.address)
+        return order_write.create_order(
+            user_id, token, body.address, address_id=body.address_id,
+            coupon_code=body.coupon_code, payment_method=body.payment_method,
+            shipping_method=body.shipping_method, remark=body.remark)
     except (order_write.OrderError, LookupError) as exc:
         _raise_write_error(exc)
 
@@ -305,17 +326,16 @@ def order_create_api(body: OrderIn,
 @router.get("/orders")
 def orders_api(limit: int = Query(20, ge=1, le=50),
                offset: int = Query(0, ge=0),
-               x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
-    """当前身份订单列表；超时订单在读取前先惰性清理。"""
-    user_id = identity.resolve_user_id(x_demo_user)
-    return order_write.list_orders(user_id, limit=limit, offset=offset)
+               status: str = Query("", max_length=20),
+               user_id: str = Depends(current_user_id)) -> dict:
+    """当前身份订单列表；可按状态筛选；超时订单在读取前先惰性清理。"""
+    return order_write.list_orders(user_id, limit=limit, offset=offset,
+                                   status=status or None)
 
 
 @router.get("/orders/{order_id}")
-def order_detail_api(order_id: int,
-                     x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+def order_detail_api(order_id: int, user_id: str = Depends(current_user_id)) -> dict:
     """订单详情；不属于当前身份返回 404，不泄露存在性。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     found = order_write.get_order(user_id, order_id)
     if found is None:
         raise HTTPException(404, "订单不存在")
@@ -323,21 +343,20 @@ def order_detail_api(order_id: int,
 
 
 @router.post("/orders/{order_id}/pay")
-def order_pay_api(order_id: int,
-                  x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
-    """mock 支付：created → paid，预留转实扣。"""
-    user_id = identity.resolve_user_id(x_demo_user)
+def order_pay_api(order_id: int, body: PayIn | None = None,
+                  user_id: str = Depends(current_user_id)) -> dict:
+    """支付：created → paid，预留转实扣；方式为空沿用下单时选择。"""
     try:
-        return order_write.pay_order(user_id, order_id)
+        return order_write.pay_order(user_id, order_id,
+                                     method=body.method if body else None,
+                                     channel=body.channel if body else None)
     except (order_write.OrderError, LookupError) as exc:
         _raise_write_error(exc)
 
 
 @router.post("/orders/{order_id}/cancel")
-def order_cancel_api(order_id: int,
-                     x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
-    """取消未支付订单并释放预留；已支付订单不支持取消（演示无退款）。"""
-    user_id = identity.resolve_user_id(x_demo_user)
+def order_cancel_api(order_id: int, user_id: str = Depends(current_user_id)) -> dict:
+    """取消未支付订单并释放预留与优惠券；已支付订单请走退款。"""
     try:
         return order_write.cancel_order(user_id, order_id)
     except (order_write.OrderError, LookupError) as exc:
@@ -378,17 +397,15 @@ def route_api(q: str = Query(..., min_length=1, max_length=500)) -> dict:
 
 
 @router.post("/aftersales/sessions", status_code=201)
-def aftersales_create_api(x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+def aftersales_create_api(user_id: str = Depends(current_user_id)) -> dict:
     """新建售后会话：返回 session_id、欢迎语与名下设备。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     return aftersales.create_session(user_id)
 
 
 @router.get("/aftersales/sessions/{session_id}")
 def aftersales_session_api(session_id: str,
-                           x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+                           user_id: str = Depends(current_user_id)) -> dict:
     """读取售后会话与最近消息；不属于当前身份返回 404。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     found = aftersales.get_session(session_id, user_id)
     if found is None:
         raise HTTPException(404, "未找到这个售后会话")
@@ -397,13 +414,12 @@ def aftersales_session_api(session_id: str,
 
 @router.post("/aftersales/sessions/{session_id}/messages")
 def aftersales_message_api(session_id: str, body: AftersalesMessageIn,
-                           x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+                           user_id: str = Depends(current_user_id)) -> dict:
     """推进一轮售后对话。
 
     执行顺序固定：红线 → 设备确认 → 检索排障 → 报修草稿。
     红线命中时不会返回任何步骤或出处，也不会写 svc_order。
     """
-    user_id = identity.resolve_user_id(x_demo_user)
     try:
         result = aftersales.handle_message(session_id, user_id, body.message)
     except ValueError as exc:
@@ -415,9 +431,8 @@ def aftersales_message_api(session_id: str, body: AftersalesMessageIn,
 
 @router.post("/service-orders")
 def service_order_api(body: ServiceOrderIn,
-                      x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+                      user_id: str = Depends(current_user_id)) -> dict:
     """用户显式确认后写维修工单；重复确认幂等返回同一张工单。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     try:
         return aftersales.confirm_report(body.session_id, user_id, body.confirmed)
     except LookupError as exc:
@@ -464,10 +479,8 @@ def stores_api(city: str = Query("", max_length=20),
 
 
 @router.post("/leads", status_code=201)
-def create_lead_api(body: LeadIn,
-                    x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+def create_lead_api(body: LeadIn, user_id: str = Depends(current_user_id)) -> dict:
     """写一张演示留资单；城市/手机号/品类校验失败返回 400。"""
-    user_id = identity.resolve_user_id(x_demo_user)
     try:
         return leads.create_lead(user_id, body.city, phone=body.phone,
                                  category_id=body.category_id,

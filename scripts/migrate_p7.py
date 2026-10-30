@@ -43,7 +43,7 @@ LEAD_COLUMNS = {
 
 def planned_store_keys() -> set[tuple[str, str]]:
     """种子计划里的门店键集合；与 seed.py 的入库键保持一致（名称 + 城市）。"""
-    return {(f"TCL 体验店·{city}{area}店", city)
+    return {(f"星澜体验店·{city}{area}店", city)
             for city, _district, area, _lat, _lng in STORE_LOCATIONS}
 
 

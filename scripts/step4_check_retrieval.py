@@ -12,28 +12,37 @@ sys.path.insert(0,str(ROOT/"src"))
 from tclkb.retrieve.bm25 import BM25Index
 from tclkb.retrieve.chunker import Chunk
 from tclkb.retrieve.embedding import CloudEmbedding
-from tclkb.retrieve.hybrid import (HybridIndex, METADATA_PATH, VECTOR_PATH,
-                                  identifiers_match, has_exact_code, fault_codes)
+from tclkb.retrieve.hybrid import HybridIndex, identifiers_match, has_exact_code, fault_codes
+from tclkb.retrieve.model_store import ModelStore
 from tclkb.serve.router import route
+
+
+def _embedding_config(**overrides):
+    """构造一份可注入的 embedding 配置；默认指向本机 Ollama。"""
+    from types import SimpleNamespace
+    values = {"provider": "local", "name": "bge-m3:latest",
+              "base_url": "http://127.0.0.1:11434/v1", "dimensions": 4,
+              "batch_size": 20, "timeout": 5, "api_key_env": ""}
+    values.update(overrides)
+    return SimpleNamespace(**values)
 
 
 class RetrievalChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.bm25=BM25Index.load(ROOT/"data/index/bm25.json")
-        from types import SimpleNamespace
-        from tclkb.config.loader import load_settings
-        meta=json.loads(METADATA_PATH.read_text())
-        cfg=load_settings().models.embedding.model_copy(update={"name":meta["model_id"],
-             "base_url":meta["base_url"], "dimensions":meta["dimension"]})
-        cls.index=HybridIndex.load(cls.bm25, embedding=CloudEmbedding(cfg))
+        # 现在的向量由 ModelStore 管理（本机 bge-m3），不再读 cloud_vectors.*。
+        cls.store=ModelStore()
+        cls.index=cls.store.get_index(bm25=cls.bm25)
         if cls.index.vectors is None:
-            raise RuntimeError(cls.index.unavailable_reason)
+            raise RuntimeError(cls.index.unavailable_reason or "向量索引未就绪")
+        # 生成目录：用于读取当前 meta.json，做损坏元数据降级测试。
+        profile=cls.store._profile(cls.store._selected_id())
+        cls.generation=cls.store.root/profile["generation"]
 
-    def _mock_embedder(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        return CloudEmbedding(budget_ledger=Path(temporary.name) / "usage.sqlite")
+    def _mock_embedder(self, **overrides):
+        """返回指向本机服务的 embedder；HTTP 调用由测试逐条打桩。"""
+        return CloudEmbedding(_embedding_config(**overrides))
 
     def test_fault_ascii_boundaries_and_chinese_adjacency(self):
         self.assertTrue(has_exact_code("故障E5表示配置异常", "E5"))
@@ -115,61 +124,72 @@ class RetrievalChecks(unittest.TestCase):
 
     def test_real_vector_dimensions_and_normalization(self):
         import numpy as np
-        self.assertEqual(self.index.vectors.shape,(len(self.bm25.chunks),1024))
+        # 上传增量会让索引比基线 bm25 多出片段，因此只校验维度与自身一致性。
+        self.assertEqual(self.index.vectors.shape[1],1024)
         self.assertTrue(np.isfinite(self.index.vectors).all())
         self.assertTrue(np.allclose(np.linalg.norm(self.index.vectors,axis=1),1,atol=1e-4))
-        self.assertEqual(self.index.stats()["vector_count"],len(self.bm25.chunks))
+        self.assertEqual(self.index.stats()["vector_count"],len(self.index.vectors))
 
     def test_stale_or_corrupt_metadata_degrades_explicitly(self):
-        original=json.loads(METADATA_PATH.read_text())
+        original=json.loads((self.generation/"meta.json").read_text())
         for key,value in [("schema_version",999),("corpus_sha256","stale"),
                           ("vectors_sha256","corrupt")]:
             meta={**original,key:value}
             with tempfile.TemporaryDirectory() as directory:
                 path=Path(directory)/"meta.json"
                 path.write_text(json.dumps(meta))
-                degraded=HybridIndex.load(self.bm25,VECTOR_PATH,path,embedding=self.index.embedding)
+                degraded=HybridIndex.load(self.bm25,self.generation/"vectors.npy",path,
+                                          embedding=self.index.embedding)
                 self.assertIsNone(degraded.vectors)
                 self.assertTrue(degraded.unavailable_reason)
                 self.assertEqual(degraded.stats()["retrieval_mode"],"bm25_fallback")
 
-    def test_model_provider_is_cloud_only(self):
+    def test_embedding_provider_rules(self):
         from types import SimpleNamespace
+        # 未知 provider 直接拒绝；云端只允许 HTTPS；本地只允许 loopback 明文。
         with self.assertRaises(ValueError):
             CloudEmbedding(SimpleNamespace(provider="disabled"))
         cfg=CloudEmbedding()
-        self.assertEqual(cfg.model_id,"qwen3.7-text-embedding-flash")
+        self.assertEqual(cfg.metadata()["provider"],"local")
         self.assertEqual(cfg.dimension,1024)
-        self.assertEqual(cfg.metadata()["provider"],"cloud")
+        self.assertEqual(cfg.model_id,"bge-m3:latest")
         self.assertNotIn("model_path",cfg.metadata())
+        with self.assertRaises(ValueError):
+            CloudEmbedding(_embedding_config(provider="cloud"))
+        with self.assertRaises(ValueError):
+            CloudEmbedding(_embedding_config(
+                base_url="http://192.168.1.20:11434/v1"))
 
-    def test_cloud_response_order_normalization_and_protocol(self):
+    def test_embedding_response_order_normalization_and_protocol(self):
         import io
         import numpy as np
         cfg=self._mock_embedder()
         raw={"data":[{"index":1,"embedding":[0.,2.]+[0.]*(cfg.dimension-2)},
                      {"index":0,"embedding":[3.,0.]+[0.]*(cfg.dimension-2)}]}
-        with patch("tclkb.storage.pg.load_env"),patch.dict("os.environ",{cfg.api_key_env:"test-key"}):
-            with patch("urllib.request.OpenerDirector.open",return_value=io.BytesIO(json.dumps(raw).encode())) as call:
-                result=cfg.encode(["第一条","第二条"])
+        with patch("urllib.request.OpenerDirector.open",
+                   return_value=io.BytesIO(json.dumps(raw).encode())) as call:
+            result=cfg.encode(["第一条","第二条"])
         self.assertTrue(np.array_equal(result[:,:2],np.eye(2)))
         request=call.call_args.args[0]
         body=json.loads(request.data)
-        self.assertEqual(body["model"],"qwen3.7-text-embedding-flash")
-        self.assertEqual(body["dimensions"],1024)
+        self.assertEqual(body["model"],cfg.model_id)
+        self.assertEqual(body["dimensions"],cfg.dimension)
         self.assertEqual(body["encoding_format"],"float")
         self.assertTrue(request.full_url.endswith("/embeddings"))
+        # 本机服务不校验凭据，请求不应带 Authorization。
+        self.assertIsNone(request.get_header("Authorization"))
 
-    def test_cloud_rejects_malformed_responses(self):
+    def test_embedding_rejects_malformed_responses(self):
         import io
         cfg=self._mock_embedder()
         for raw in [None,{"data":None},{"data":[{"index":0}]},
                     {"data":[]},{"data":[{"index":0,"embedding":[1.,2.]}]},
                     {"data":[{"index":0,"embedding":[1e30]*cfg.dimension}]},
                     {"data":[{"index":0,"embedding":[0.]*cfg.dimension}]}]:
-            with patch("tclkb.storage.pg.load_env"),patch.dict("os.environ",{cfg.api_key_env:"test-key"}):
-                with patch("urllib.request.OpenerDirector.open",return_value=io.BytesIO(json.dumps(raw).encode())):
-                    with self.assertRaises(ValueError):cfg.encode(["问题"])
+            with patch("urllib.request.OpenerDirector.open",
+                       return_value=io.BytesIO(json.dumps(raw).encode())):
+                with self.assertRaises(ValueError):
+                    cfg.encode(["问题"])
 
 
     def test_redirects_never_forward_credentials(self):
@@ -178,7 +198,9 @@ class RetrievalChecks(unittest.TestCase):
         import urllib.response
         from email.message import Message
         from tclkb.retrieve.embedding import NoRedirect
-        cfg=self._mock_embedder()
+        # 重定向只可能发生在云端（本机 loopback 不会 302）；这里造一份云端配置。
+        cfg=self._mock_embedder(provider="cloud", base_url="https://embedding.invalid/v1",
+                                api_key_env="TCLKB_TEST_EMBED_KEY")
         for target in ["https://unrelated.invalid/embeddings","http://unrelated.invalid/embeddings"]:
             seen=[]
             class DummyHTTPS(urllib.request.HTTPSHandler):
@@ -192,10 +214,11 @@ class RetrievalChecks(unittest.TestCase):
                 def http_open(self,request):
                     raise AssertionError("HTTP downgrade must never be attempted")
             opener=urllib.request.build_opener(NoRedirect(),DummyHTTPS(),DummyHTTP())
+            # 直接替换 embedder 已建好的 opener，避免再走一次 build_opener。
+            cfg._opener=opener
             with patch("tclkb.storage.pg.load_env"),patch.dict("os.environ",{cfg.api_key_env:"dummy-secret"}):
-                with patch("urllib.request.build_opener",return_value=opener):
-                    with self.assertRaisesRegex(RuntimeError,"HTTP 302"):
-                        cfg.encode(["仅测试重定向，不实际联网"])
+                with self.assertRaisesRegex(RuntimeError,"HTTP 302"):
+                    cfg.encode(["仅测试重定向，不实际联网"])
             self.assertEqual(len(seen),1)
             self.assertEqual(seen[0].full_url,cfg.base_url+"/embeddings")
             self.assertEqual(seen[0].get_header("Authorization"),"Bearer dummy-secret")

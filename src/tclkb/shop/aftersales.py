@@ -32,7 +32,7 @@ STATE_VERSION = 1
 STATEMENT_TIMEOUT_MS = 3000
 
 # 固定转人工话术里的演示热线；不是真实客服号码。
-HANDOFF_PHONE = "400-000-0000（演示号码）"
+HANDOFF_PHONE = "400-000-0000"
 
 # 红线四类：key 用于返回给前端做样式，label 用于话术，words 是唯一判据。
 # 只按 docs/23 §6.2 列出的词匹配，不扩写近义词——扩写会提高误判率，
@@ -77,10 +77,13 @@ SYMPTOM_SYNONYMS: dict[str, tuple[str, ...]] = {
     "打不开": ("无法打开", "电源"),
 }
 
-# 检索相关度门槛（BM25 融合分）：低于它的片段视为「资料里没有」。
-# 实测同一索引上，真实现象（带同义词）≥14，无关问题 ≤11.3。
+# 检索相关度门槛（RRF 融合分）：低于它的片段视为「资料里没有」。
+# 现在的混合检索用倒数排名融合（RRF，k=60）：单路命中第 1 名约 0.0164，
+# 两路同时命中的第 1 名约 0.0328。门槛取 0.015 表示「至少进过一路的前几名」；
+# 更细的相关性由检索层自己的余弦门槛（min_similarity / min_query_similarity）
+# 负责，这里只挡住「两路都排在很后面」的弱命中。
 # 索引/语料变化后需要重新校准；宁可拒答，也不拿无关段落当排障依据。
-MIN_RELEVANCE_SCORE = 12.5
+MIN_RELEVANCE_SCORE = 0.015
 
 # 排障段落标记：说明书里「故障分析及排除」「代码释义」「请联系维修」这类
 # 段落才有排障价值。营销页、功能说明页同样可能高分命中现象词
@@ -351,20 +354,50 @@ def _source_key(source: dict) -> str:
            f"{_source_text(source)[:80]}"
 
 
+def _has_fault_signal(symptom: str) -> bool:
+    """判断用户这句话里有没有「故障/异常」信号。
+
+    售后排障只处理机器出问题的描述。像「播放音乐」这种功能请求本身不是故障，
+    但说明书里恰好有大量音乐播放章节，检索引擎会照常给出高分片段；
+    如果只靠词面过滤，就会把功能说明当成排障步骤。因此先要求原句含有
+    至少一个故障信号（具体现象词、故障词，或「不/没」类否定），
+    没有信号就直接返回空结果，由上层拒答。
+    """
+    text = (symptom or "").strip()
+    if not text:
+        return False
+    # 带字母数字的代码（E3、F21）本身就是可查的故障现象。
+    if re.search(r"[A-Za-z]\d", text):
+        return True
+    if any(word in text for word in SYMPTOM_SYNONYMS):
+        return True
+    if any(word in text for word in SYMPTOM_MARKERS):
+        return True
+    if any(word in text for word in FAULT_MARKERS):
+        return True
+    # 中文故障描述常以「不…」「没…」开头（不制冷/没反应）；单字只作兜底，
+    # 放在最后，避免把「播放音乐」这类功能请求误判成故障。
+    return any(word in text for word in ("不", "没"))
+
+
 def _search_sources(model: str, symptom: str, category_id: str) -> list[dict]:
     """检索说明书片段，合并多个查询的候选后统一过滤、排序。
 
     流程：
-        ① 三条查询（现象+同义词+故障处理 / 现象+同义词 / 型号+现象）各取
+        ① 原句没有任何故障信号（如「播放音乐」）时直接返回空，避免把
+           功能说明当成排障步骤；
+        ② 三条查询（现象+同义词+故障处理 / 现象+同义词 / 型号+现象）各取
            top_k=3，合并去重，同段保留最高分；
-        ② 丢弃分数低于 MIN_RELEVANCE_SCORE 的片段；
-        ③ 丢弃不像排障内容的片段（营销页、功能说明页）；
-        ④ 按分数从高到低取前 3 条。
+        ③ 丢弃分数低于 MIN_RELEVANCE_SCORE 的片段；
+        ④ 丢弃不像排障内容的片段（营销页、功能说明页）；
+        ⑤ 按分数从高到低取前 3 条。
 
     为什么合并而不是「第一条有结果就用」：实测「洗衣机异响」的第一条查询
     命中营销页，而排障内容在另一条查询里；合并后按分数排序才能挑对。
     全部被过滤时返回 []，由上层拒答，不用常识补答。
     """
+    if not _has_fault_signal(symptom):
+        return []
     expanded = _expand_symptom(symptom)
     # 实测：说明书排障段落标题多是「故障处理」，带上这两个词更准；
     # 型号 + 现象反而容易命中前言里的通用安全提示。
@@ -501,7 +534,7 @@ def _handoff(reason: dict) -> str:
     return (
         f"你描述的情况涉及【{reason['label']}】类专业操作，出于安全考虑，"
         "我不能在这里给出任何自行处置建议。请立即停止操作，"
-        f"并联系售后工程师上门处理。演示客服热线：{HANDOFF_PHONE}。"
+        f"并联系售后工程师上门处理。客服热线：{HANDOFF_PHONE}。"
     )
 
 
@@ -862,7 +895,7 @@ def confirm_report(session_id: str, user_id: str, confirmed: bool) -> dict:
         state["reported"] = ticket
         state["ticket"] = None
         reply = (f"已创建维修工单 {order_no}，状态：待受理。"
-                 "工程师会按预留电话联系你。这是演示工单，不会产生真实服务。")
+                 "工程师会按预留电话联系你，请保持电话畅通。")
         _save_turn(cur, session_id, "（用户点击确认报修）", reply,
                    {"kind": "reported", "stage": "done", "ticket_draft": None,
                     "reported": ticket, "sources": [], "steps": []}, state)

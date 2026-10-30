@@ -24,8 +24,8 @@ import numpy as np
 from ..config.loader import load_settings
 from ..retrieve.bm25 import BM25Index
 from ..retrieve.chunker import Chunk
-from ..retrieve.embedding import CloudEmbedding, file_sha256
-from ..retrieve.budget import BudgetExceeded, estimate_tokens
+from ..retrieve.embedding import CloudEmbedding, file_sha256, is_loopback
+from ..retrieve.tokens import estimate_tokens
 from ..retrieve.hybrid import HybridIndex, PREPROCESSING, SCHEMA_VERSION, corpus_checksum, passage_text
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -33,6 +33,10 @@ ROOT = Path(__file__).resolve().parents[3]
 
 class BuildBusyError(RuntimeError):
     """The selected model changed, or another build has not stopped yet."""
+
+
+class _BuildStopped(Exception):
+    """构建被主动停下（手动暂停或切换了模型），已完成的向量仍然有效。"""
 
 
 def _atomic_json(path: Path, value):
@@ -55,7 +59,6 @@ class ModelStore:
         self.db_path = self.root / 'profiles.sqlite'
         self.marker = self.root / 'state.json'
         self.cache_path = self.data_dir / 'index/cloud_embedding_cache.sqlite'
-        self.budget_path = self.data_dir / 'index/embedding_usage.sqlite'
         self._factory = embedding_factory or CloudEmbedding
         self._thread = None
         self._thread_lock = threading.Lock()
@@ -68,7 +71,7 @@ class ModelStore:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS profiles(
                     id TEXT PRIMARY KEY,name TEXT NOT NULL,dimensions INTEGER NOT NULL,
-                    base_url TEXT NOT NULL,api_key_env TEXT NOT NULL,token_budget INTEGER NOT NULL,
+                    base_url TEXT NOT NULL,api_key_env TEXT NOT NULL,
                     batch_size INTEGER NOT NULL,timeout REAL NOT NULL,status TEXT NOT NULL DEFAULT 'idle',
                     embedded INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,
                     generation TEXT,corpus_sha256 TEXT,error TEXT NOT NULL DEFAULT '',updated_at REAL NOT NULL);
@@ -79,7 +82,6 @@ class ModelStore:
         cfg = config or load_settings().models.embedding
         default = self.add_profile(name=cfg.name, dimensions=cfg.dimensions,
                                    base_url=cfg.base_url, api_key_env=cfg.api_key_env,
-                                   token_budget=getattr(cfg, 'token_budget', None) if getattr(cfg, 'token_budget', None) is not None else 1_000_000,
                                    batch_size=cfg.batch_size, timeout=cfg.timeout)
         with self._db() as db:
             db.execute('INSERT OR IGNORE INTO selection(singleton,profile_id) VALUES(1,?)', (default['id'],))
@@ -105,8 +107,10 @@ class ModelStore:
     def version(self):
         def stamp(path):
             return path.stat().st_mtime_ns if path.exists() else 0
+        # 档案库要连 -wal 一起看：WAL 模式下新写入先落在旁路文件里，
+        # 只看主库会漏掉构建过程中持续变化的进度。
         return (stamp(self.marker), stamp(self.data_dir / 'index/uploads/manifest.json'),
-                stamp(self.budget_path), stamp(Path(str(self.budget_path) + '-wal')))
+                stamp(self.db_path), stamp(Path(str(self.db_path) + '-wal')))
 
     def _selected_id(self):
         return self._selection()[0]
@@ -137,43 +141,45 @@ class ModelStore:
         return dict(row)
 
     def _config(self, profile):
-        return SimpleNamespace(provider='cloud', name=profile['name'], dimensions=profile['dimensions'],
+        # provider 必须由地址推出来，不能写死 'cloud'：
+        # 表里没有 provider 列，而 loopback 地址按定义就是本机服务。
+        # 写死会让本地档案被当成云端，从而强制要求 HTTPS 和密钥。
+        provider = 'local' if is_loopback(profile['base_url']) else 'cloud'
+        return SimpleNamespace(provider=provider, name=profile['name'], dimensions=profile['dimensions'],
                                base_url=profile['base_url'], api_key_env=profile['api_key_env'],
-                               token_budget=profile['token_budget'], budget_scope='',
-                               budget_ledger=str(self.budget_path), batch_size=profile['batch_size'],
-                               timeout=profile['timeout'])
+                               batch_size=profile['batch_size'], timeout=profile['timeout'])
 
     def _embedder(self, profile):
-        return self._factory(self._config(profile), budget_ledger=self.budget_path)
+        return self._factory(self._config(profile))
 
     def add_profile(self, name, dimensions=1024, base_url=None, api_key_env='DASHSCOPE_API_KEY',
-                    token_budget=1_000_000, batch_size=20, timeout=60):
+                    batch_size=20, timeout=60):
         base_url = (base_url or load_settings().models.embedding.base_url).rstrip('/')
         url = urlsplit(base_url)
-        if (url.scheme != 'https' or not url.hostname or url.username or url.password or url.query or url.fragment
-                or len(base_url) > 500):
-            raise ValueError('云模型地址必须是没有凭据或查询参数的HTTPS地址')
+        local = is_loopback(base_url)
+        allowed_schemes = ('http', 'https') if local else ('https',)
+        if (url.scheme not in allowed_schemes or not url.hostname or url.username or url.password
+                or url.query or url.fragment or len(base_url) > 500):
+            raise ValueError('模型地址必须是 HTTPS（仅 loopback 可为 HTTP），且不得带凭据或查询参数')
         if not isinstance(name, str) or not name.strip() or len(name) > 200 or re.search(r'[\r\n\x00]', name):
             raise ValueError('模型名称无效')
-        if not re.fullmatch(r'[A-Z][A-Z0-9_]{1,100}', api_key_env):
+        # 本地服务不校验凭据，允许留空；云端必须给出合法的环境变量名。
+        if api_key_env and not re.fullmatch(r'[A-Z][A-Z0-9_]{1,100}', api_key_env):
             raise ValueError('凭据环境变量名称无效')
+        if not local and not api_key_env:
+            raise ValueError('云端模型必须指定凭据环境变量名称')
         if (isinstance(dimensions, bool) or not isinstance(dimensions, int) or not 1 <= dimensions <= 8192
-                or not isinstance(token_budget, int) or isinstance(token_budget, bool) or not 0 <= token_budget < 2**63
                 or not isinstance(batch_size, int) or not 1 <= batch_size <= 100
                 or not isinstance(timeout, (int, float)) or not 1 <= timeout <= 300):
-            raise ValueError('模型维度、批大小、预算或超时无效')
+            raise ValueError('模型维度、批大小或超时无效')
         identity = {'name': name.strip(), 'dimensions': dimensions, 'base_url': base_url}
         profile_id = 'p-' + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
         with self._db() as db:
-            sibling = db.execute('SELECT token_budget FROM profiles WHERE name=? AND base_url=? AND api_key_env=? LIMIT 1',
-                                 (name.strip(), base_url, api_key_env)).fetchone()
-            if sibling:
-                token_budget = sibling[0]
-            # Re-registering an existing model cannot reset its budget or state.
+            # Re-registering an existing model must not reset its build state.
             db.execute('''INSERT OR IGNORE INTO profiles
-                          (id,name,dimensions,base_url,api_key_env,token_budget,batch_size,timeout,updated_at)
-                          VALUES(?,?,?,?,?,?,?,?,?)''',
-                       (profile_id, name.strip(), dimensions, base_url, api_key_env, token_budget,
+                          (id,name,dimensions,base_url,api_key_env,batch_size,timeout,updated_at)
+                          VALUES(?,?,?,?,?,?,?,?)''',
+                       (profile_id, name.strip(), dimensions, base_url, api_key_env,
                         batch_size, timeout, time.time()))
         self._touch()
         return self._public(self._profile(profile_id))
@@ -182,20 +188,10 @@ class ModelStore:
 
     def _public(self, profile):
         result = {key: profile[key] for key in ('id', 'name', 'dimensions', 'base_url', 'api_key_env',
-                  'token_budget', 'batch_size', 'timeout', 'status', 'error', 'updated_at')}
+                  'batch_size', 'timeout', 'status', 'error', 'updated_at')}
         result['coverage'] = {'embedded': profile['embedded'], 'total': profile['total']}
         result['progress'] = round(100 * profile['embedded'] / profile['total'], 1) if profile['total'] else 0
         result['ready'] = profile['status'] == 'ready'
-        try:
-            embedder = self._embedder(profile)
-            getter = getattr(embedder, 'budget_status', None) or getattr(embedder, 'budget_usage', None)
-            result['usage'] = getter() if getter else {}
-            if result['usage'].get('paused'):
-                result['status'] = 'paused'
-                result['ready'] = False
-                result['error'] = result['error'] or '云端额度或预算已暂停，当前仍可使用全库关键词检索'
-        except (ValueError, RuntimeError, OSError):
-            result['usage'] = {'available': False}
         return result
 
     def list_profiles(self):
@@ -209,30 +205,27 @@ class ModelStore:
         index = self.get_index(bm25=full)
         profiles = self.list_profiles()
         selected = next(p for p in profiles if p['id'] == chosen)
-        active = chosen if index.vectors is not None and not selected['usage'].get('paused') else None
+        active = chosen if index.vectors is not None else None
         profile = self._profile(chosen)
         embedder = self._embedder(profile)
         cache_stamp = self.cache_path.stat().st_mtime_ns if self.cache_path.exists() else 0
-        estimate_key = (chosen, corpus_checksum(full.chunks), cache_stamp, profile['token_budget'],
-                        selected['usage'].get('remaining_tokens', selected['usage'].get('remaining')))
+        estimate_key = (chosen, corpus_checksum(full.chunks), cache_stamp)
         estimate = self._estimate_cache.get(estimate_key)
         if estimate is None:
             unique, found = self._cached([passage_text(c) for c in full.chunks], embedder)
             pending = [text for key, text in unique.items() if key not in found]
-            remaining = selected['usage'].get('remaining_tokens', selected['usage'].get('remaining'))
             cost = estimate_tokens(pending)
             estimate = {'pending_unique_texts': len(pending), 'uncached_texts': len(pending),
                 'cached_texts': len(found), 'tokens': cost,
-                'estimated_tokens': cost, 'remaining_tokens': remaining,
-                'within_budget': remaining is None or cost <= remaining,
-                'method': 'UTF-8 bytes plus 16 per unique uncached text; conservative, not account balance'}
+                'estimated_tokens': cost,
+                'method': 'UTF-8 bytes plus 16 per unique uncached text; 仅供参考，不做限流'}
             self._estimate_cache = {estimate_key: estimate}
         return {'chosen_profile_id': chosen, 'selected_profile_id': chosen, 'active_profile_id': active,
                 'selected': selected, 'profiles': profiles, 'building_profile_id': self._current_build,
                 'status': selected['status'], 'progress': {'done': selected['coverage']['embedded'], 'total': len(full.chunks)},
                 'coverage': selected['coverage'], 'estimate': estimate,
                 'error': selected['error'], 'warning': index.unavailable_reason,
-                'usage': selected['usage'], 'version': self.version()}
+                'version': self.version()}
 
     def select(self, profile_id):
         self._profile(profile_id)
@@ -244,17 +237,6 @@ class ModelStore:
                            (profile_id, profile_id))
             self._index_cache.clear()
             self._touch()
-        return self.state()
-
-    def update_budget(self, profile_id, token_budget):
-        if not isinstance(token_budget, int) or isinstance(token_budget, bool) or not 0 <= token_budget < 2**63:
-            raise ValueError('预算必须是非负整数')
-        self._profile(profile_id)
-        profile = self._profile(profile_id)
-        with self._db() as db:
-            db.execute('UPDATE profiles SET token_budget=?,updated_at=? WHERE name=? AND base_url=? AND api_key_env=?',
-                       (token_budget, time.time(), profile['name'], profile['base_url'], profile['api_key_env']))
-        self._touch()
         return self.state()
 
     def _corpus(self, bm25=None, chunks=None):
@@ -404,15 +386,7 @@ class ModelStore:
             directory = self.root / profile['generation']
             generation_stamp = tuple((p.stat().st_mtime_ns, p.stat().st_size) if p.exists() else (0, 0)
                                      for p in (directory / 'vectors.npy', directory / 'rows.json', directory / 'meta.json'))
-        key = (profile['id'], profile['generation'], checksum, profile['token_budget'], generation_stamp)
-        usage_getter = getattr(embedder, 'budget_status', None) or getattr(embedder, 'budget_usage', None)
-        try:
-            usage = usage_getter() if usage_getter else {}
-        except (OSError, RuntimeError, ValueError):
-            usage = {'paused': True}
-        if usage.get('paused'):
-            return HybridIndex(full, metadata={**embedder.metadata(), 'embedding_config_sha256': embedder.fingerprint()},
-                               unavailable_reason='所选模型额度已暂停，当前使用全库关键词检索')
+        key = (profile['id'], profile['generation'], checksum, generation_stamp)
         cached_index = self._index_cache.get(key)
         if cached_index is not None:
             return cached_index
@@ -446,7 +420,7 @@ class ModelStore:
 
     load_index = get_index
 
-    def prepare(self, profile_id=None, *, bm25=None, chunks=None, _resume=False):
+    def prepare(self, profile_id=None, *, bm25=None, chunks=None):
         selection = self._selection()
         profile_id = profile_id or selection[0]
         self._profile(profile_id)
@@ -477,8 +451,6 @@ class ModelStore:
                         raise BuildBusyError('所选模型已变化，请对当前模型重新准备')
                     profile = self._profile(profile_id)
                     embedder = self._embedder(profile)
-                    if _resume:
-                        self._resume_embedder(embedder)
                     ready = False
                     if profile['generation']:
                         try:
@@ -504,16 +476,8 @@ class ModelStore:
         return self.state()
 
     def resume(self, profile_id=None, **kwargs):
-        return self.prepare(profile_id, _resume=True, **kwargs)
-
-    def _resume_embedder(self, embedder):
-        if hasattr(embedder, 'resume_budget'):
-            embedder.resume_budget()
-            return
-        ledger = getattr(embedder, 'ledger', None) or getattr(embedder, 'budget', None)
-        scope = getattr(embedder, 'budget_scope', None) or getattr(embedder, 'scope', None)
-        if ledger is not None and scope is not None:
-            ledger.resume(scope)
+        """保留给 HTTP 层的入口名。prepare 本身就只补缺失向量，两者行为一致。"""
+        return self.prepare(profile_id, **kwargs)
 
     def _build(self, profile, chunks, lock, selection):
         with lock:
@@ -533,28 +497,12 @@ class ModelStore:
                 start = 0
                 while start < len(pending):
                     if self._stop_event.is_set() or self._selection() != selection:
-                        raise RuntimeError('manual stop')
-                    # Read edits before every request; a mid-build budget
-                    # reduction takes effect at the next atomic reservation.
-                    latest = self._profile(profile['id'])
-                    embedder.token_budget = latest['token_budget']
-                    if hasattr(embedder, 'cfg'):
-                        embedder.cfg.token_budget = latest['token_budget']
+                        raise _BuildStopped()
                     group = pending[start:start + embedder.batch_size]
-                    getter = getattr(embedder, 'budget_status', None) or getattr(embedder, 'budget_usage', None)
-                    usage = getter() if getter else {}
-                    remaining = usage.get('remaining_tokens', usage.get('remaining'))
-                    if usage.get('paused'):
-                        raise BudgetExceeded('provider is paused')
-                    while group and remaining is not None and estimate_tokens([unique[key] for key in group]) > remaining:
-                        group.pop()
-                    if not group:
-                        self._pause_embedder(embedder, 'local_budget')
-                        raise BudgetExceeded('remaining budget cannot fit another passage')
                     values = embedder.encode([unique[key] for key in group])
                     if (values.shape != (len(group), embedder.dimension) or not np.isfinite(values).all()
                             or not np.allclose(np.linalg.norm(values, axis=1), 1, atol=1e-4)):
-                        raise ValueError('云端向量返回格式异常')
+                        raise ValueError('向量返回格式异常')
                     with self._cache_db() as db:
                         db.executemany('INSERT OR REPLACE INTO embeddings VALUES(?,?,?)',
                             [(embedder.fingerprint(), key, vector.astype(np.float32).tobytes()) for key, vector in zip(group, values)])
@@ -566,16 +514,17 @@ class ModelStore:
                     start += len(group)
                 self._publish(profile, chunks, embedder, found, 'ready')
             except Exception as exc:
-                # Provider/budget details never enter a public error string.
-                paused = isinstance(exc, RuntimeError) or type(exc).__name__ == 'BudgetExceeded'
-                status = 'paused' if paused else 'failed'
+                # 只有「自己停的」才是 paused：这种状态下已落盘的部分向量能直接续用。
+                # 其它异常一律 failed，因为没有任何证据表明重试会成功。
+                stopped = isinstance(exc, _BuildStopped)
+                status = 'paused' if stopped else 'failed'
                 if found and embedder is not None:
                     try:
                         self._publish(profile, chunks, embedder, found, status)
                     except Exception:
                         pass  # A failed publication leaves its previous pointer intact.
                 self._set(profile['id'], status=status, error=(
-                    '准备已暂停，已保存成功进度；检查额度或预算后可手动继续' if paused
+                    '已手动暂停，已完成的向量已保存；继续即可只补剩余部分' if stopped
                     else '语义索引暂未准备完成，原文与关键词检索仍可使用'))
             finally:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
@@ -588,21 +537,14 @@ class ModelStore:
             thread.join(timeout)
         return self.state()
 
-    def _pause_embedder(self, embedder, reason):
-        if hasattr(embedder, 'pause_budget'):
-            embedder.pause_budget(reason)
-            return
-        ledger = getattr(embedder, 'ledger', None) or getattr(embedder, 'budget', None)
-        scope = getattr(embedder, 'budget_scope', None) or getattr(embedder, 'scope', None)
-        if ledger is not None and scope is not None:
-            ledger.pause(scope, reason)
-
     def pause(self, profile_id=None):
         profile_id = profile_id or self._selected_id()
-        if self._current_build == profile_id:
-            self._stop_event.set()
-        self._pause_embedder(self._embedder(self._profile(profile_id)), 'manual')
-        self._set(profile_id, status='paused', error='已手动暂停；进度与已用额度均已保存')
+        if self._current_build != profile_id:
+            # 没有正在跑的构建时，pause 必须是空操作：
+            # 否则会把一个已经 ready 的档案改成 paused，前端就会显示成「没准备好」。
+            return self.state()
+        self._stop_event.set()
+        self._set(profile_id, status='paused', error='已手动暂停，已完成的向量已保存；继续即可只补剩余部分')
         return self.state()
 
     def stop(self, wait=False):

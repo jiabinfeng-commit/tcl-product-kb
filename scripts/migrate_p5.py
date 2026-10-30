@@ -29,7 +29,11 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 from tclkb.storage import pg  # noqa: E402
 
 # 迁移后的订单状态集合，必须与 ddl_shop.sql 的 CHECK 完全一致。
-ORDER_STATUSES = ("created", "paid", "shipped", "completed", "cancelled", "expired")
+# 订单状态全集：P5 的六种加 P9 的两种退款状态。
+# P9 的 ddl_storefront.sql 会把约束重建为同一组值；这里必须保持一致，
+# 否则 P5 迁移重跑时会因为库里已有 refunded 订单而触发 CHECK 失败。
+ORDER_STATUSES = ("created", "paid", "shipped", "completed", "cancelled",
+                  "expired", "refunding", "refunded")
 
 # 固定约束名：重建时使用，便于下次直接按名字删除。
 STATUS_CONSTRAINT = "shop_order_status_check"

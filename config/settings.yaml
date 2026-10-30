@@ -34,27 +34,27 @@ storage:
     port: 19530
     collection: tcl_kb_chunks
 
-# ---------- 模型（仅调用云端 API；不下载本地模型） ----------
+# ---------- 模型 ----------
+# 生成走云端 API；嵌入走本机 Ollama（bge-m3），不占额度、不产生费用。
 models:
   embedding:
-    provider: cloud
-    name: qwen3.7-text-embedding-flash
-    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api_key_env: DASHSCOPE_API_KEY
-    dimensions: 1024
+    provider: local                        # local | cloud，local 只允许 loopback 地址
+    name: bge-m3:latest
+    base_url: http://127.0.0.1:11434/v1    # 仅 loopback 允许明文 HTTP，公网仍强制 HTTPS
+    api_key_env: ""                        # 本地服务不校验凭据
+    dimensions: 1024                       # bge-m3 dense 输出 1024 维，与原 qwen 一致，表结构不用改
     batch_size: 20
-    timeout: 60
-    # 本应用的持久用量上限，不能代表云控制台实际剩余额度。
-    # 初次全量准备需在页面显式启动；切换模型不自动消耗额度。
-    token_budget: 1000000
+    timeout: 120                           # 首次调用含模型加载，比云端给得宽
+    # 已不设任何用量上限：额度限制逻辑整体移除（配置里再写 token_budget 会直接报错）。
+    # 初次全量准备需在页面显式启动。
   ner:
     provider: disabled       # 当前规则抽取无需 NER 模型，不下载或调用
     name: unused
   generator:
     provider: cloud
-    name: glm-5
-    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api_key_env: DASHSCOPE_API_KEY
+    name: deepseek-flash
+    base_url: https://api.deepseek.com
+    api_key_env: DEEPSEEK_API_KEY
     timeout: 60
 
 # ---------- 检索 ----------
@@ -68,7 +68,7 @@ retrieval:
   min_relevance_score: 0.35
   # 原 qwen3.7 开发集校准阈值；flash 迁移保持固定并复测，不用测试集调参
   min_similarity: 0.50
-  min_query_similarity: 0.60
+  min_query_similarity: 0.55
 
 # ---------- 切块 ----------
 chunking:
@@ -78,7 +78,8 @@ chunking:
 
 # ---------- 环境约束（本机实测，别乱改） ----------
 runtime:
-  # 模型统一走以上云端 API；不使用 HuggingFace / ModelScope 下载
+  # 嵌入由本机 Ollama 提供（bge-m3 已拉取到 ~/.ollama），生成仍走云端 API。
+  # 两条路径都不需要 HuggingFace / ModelScope 下载模型权重。
   hf_endpoint: ""
   use_modelscope: false
   # 物理内存 16GB，OrbStack 会吃内存，跑训练前需先退出

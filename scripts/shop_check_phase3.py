@@ -191,7 +191,9 @@ class ShopPhase3Checks(unittest.TestCase):
             for candidate in run(case["q"])["candidates"]:
                 for fact in candidate["facts"]:
                     if fact["kind"] == "identity":
-                        self.assertTrue(fact["note"].startswith(candidate["model"]))
+                        # P9 起对外展示虚构型号；identity 事实也使用展示型号。
+                        shown = candidate.get("display_model") or candidate["model"]
+                        self.assertTrue(fact["note"].startswith(shown))
                         continue
                     if fact["kind"] != "parameter":
                         continue

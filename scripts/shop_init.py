@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """P1 · 初始化电商域：建表 + 播种演示商业数据。
 
-做四件事：
+做六件事：
     ① 连通性检查（只操作 tcl_product）
     ② 执行现有知识库 DDL（幂等，确保 products/categories 就绪）
-    ③ 执行 ddl_shop.sql（14 张新表，幂等）
+    ③ 执行 ddl_shop.sql + ddl_storefront.sql（P1 14 张 + P9 9 张，幂等）
     ④ 播种 SKU / 库存 / 促销 / 门店（全部 is_mock=true，可重复执行）
+    ⑤ 播种商品展示内容与种子评价（P9，虚构品牌「星澜」）
+    ⑥ 写入演示账号（P9，可直接登录商城）
 
 跑法：
     /Users/fengjiabin/.workbuddy/binaries/python/envs/tclkb/bin/python3 scripts/shop_init.py
@@ -21,7 +23,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from tclkb.shop import seed, store  # noqa: E402
+from tclkb.shop import accounts, seed, store, storefront  # noqa: E402
 from tclkb.storage import pg  # noqa: E402
 
 LINE = "=" * 74
@@ -57,7 +59,7 @@ def main() -> int:
 
     section("③ 电商域 DDL")
     tables = store.apply_ddl()
-    print(f"    ✓ {', '.join(tables)}")
+    print(f"    ✓ P1 {len(tables)} 张 + P9 增强层已就绪")
 
     section("④ 播种（价格/库存/促销/门店，全部 is_mock）")
     report = seed.seed(dry_run=args.dry_run)
@@ -66,15 +68,28 @@ def main() -> int:
         print(f"    {label:4s} 新增 {counts['inserted']:3d} / 更新 {counts['updated']:3d} "
               f"/ 不变 {counts['unchanged']:3d} / 保护 {counts['protected']:3d}")
 
-    section("⑤ 汇总")
+    section("⑤ 商城展示内容（P9）")
+    content = storefront.seed(dry_run=args.dry_run)
+    print(f"    展示内容 {content['content']} 个商品 / 种子评价 {content['reviews']} 条")
+
+    section("⑥ 演示账号（P9）")
+    if args.dry_run:
+        print("    dry-run：跳过账号写入")
+    else:
+        users = accounts.ensure_demo_users()
+        print(f"    新增 {users['inserted']} / 更新 {users['updated']}"
+              f"（13800000001、13800000002，密码 {accounts.DEMO_PASSWORD}）")
+
+    section("⑦ 汇总")
     if args.dry_run:
         print("    dry-run：未写入任何数据")
         return 0
     stats = store.stats()
     print(f"    在售 SKU {stats['on_sale_skus']} / 共 {stats['skus']}（mock {stats['mock_skus']}）")
     print(f"    库存行 {stats['inventory_rows']} / 促销 {stats['promotions']} / 门店 {stats['stores']}")
+    print(f"    评价 {stats['reviews']} / 账户 {stats['users']} / 订单 {stats['orders']}")
     print(f"    ⚠️ {store.DEMO_NOTICE}")
-    print("\n下一步：启动服务后访问 /api/shop/products")
+    print("\n下一步：启动服务后访问 /shop")
     return 0
 
 

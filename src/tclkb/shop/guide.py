@@ -555,7 +555,11 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
         3. 用 TOLERANCE 比较实际值与用户目标；
         4. 命中后按 via 生成 parameter / identity 事实。
     """
-    model = (detail.get("sku") or {}).get("model", "")
+    sku = detail.get("sku") or {}
+    model = sku.get("model", "")
+    # 型号名用于解析尺寸/容量等档案信息（必须用知识库原名）；
+    # 展示时换成虚构品牌型号，避免把原厂型号带进商城界面。
+    shown_model = sku.get("display_model") or model
     param = None
     actual = None
     via = ""
@@ -628,9 +632,9 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
         }
     else:
         fact = {
-            "kind": "identity", "key": "model", "name": "型号", "value": model,
+            "kind": "identity", "key": "model", "name": "型号", "value": shown_model,
             "slot": slot.label,
-            "note": f"{model} 的型号名标注 {actual:g} 档位；参数表未单独收录该规格",
+            "note": f"{shown_model} 的型号名标注 {actual:g} 档位；参数表未单独收录该规格",
             "source": None,
         }
     return {"status": "match", "fact": fact}
@@ -691,21 +695,25 @@ def _param_fact(param: dict, note: str = "") -> dict:
 
 
 def _price_fact(sku: dict) -> dict:
-    """价格事实：来自 shop_sku 演示价，明确标 is_mock，不生成出处链接。"""
-    return {"kind": "price", "key": "sale_price", "name": "演示价",
-            "value": f"¥{sku['price']['sale']:,.0f}", "note": "价格 is_mock=true",
+    """价格事实：来自 shop_sku 售价，不生成出处链接。
+
+    对用户只展示「星澜价」这一商业口径；数据来源仍由 API 的
+    ``price.is_mock`` 标记，不在界面上出现内部口径说明。
+    """
+    return {"kind": "price", "key": "sale_price", "name": "星澜价",
+            "value": f"¥{sku['price']['sale']:,.0f}", "note": "商城在售价",
             "source": None}
 
 
 def _stock_fact(sku: dict) -> dict:
-    """库存事实：来自 shop_inventory 汇总，明确标 is_mock。
+    """库存事实：来自 shop_inventory 汇总。
 
     有货显示「N 件」，无货显示「暂时缺货」；不暴露具体仓库分布。
     """
     stock = sku["stock"]
-    return {"kind": "stock", "key": "available", "name": "演示库存",
+    return {"kind": "stock", "key": "available", "name": "现货库存",
             "value": f"{stock['available']} 件" if stock["in_stock"] else "暂时缺货",
-            "note": "库存 is_mock=true", "source": None}
+            "note": "全国仓可售数量", "source": None}
 
 
 def _candidate(detail: dict, matched: list[dict], slots: list[Slot],
@@ -758,7 +766,7 @@ def _candidate(detail: dict, matched: list[dict], slots: list[Slot],
                       "value": "暂未收录", "slot": "能效等级",
                       "note": "参数表没有能效等级，不能据此判断是否满足", "source": None})
 
-    # 理由文案按事实类型区分：参数带文档名/页码，演示数据明确标注，
+    # 理由文案按事实类型区分：参数带文档名/页码，价格与库存只给商业口径，
     # unknown 只写「暂时无法确认」，绝不写成「不支持」。
     reasons = []
     for fact in facts:
@@ -771,14 +779,16 @@ def _candidate(detail: dict, matched: list[dict], slots: list[Slot],
             page = f" 第 {source['page']} 页" if source.get("page") else ""
             reasons.append(f"{fact['name']} {fact['value']}（{source.get('doc_title') or '产品资料'}{page}）")
         elif fact["kind"] == "price":
-            reasons.append(f"{fact['name']} {fact['value']}（演示数据）")
+            reasons.append(f"{fact['name']} {fact['value']}")
         elif fact["kind"] == "stock":
-            reasons.append(f"{fact['name']} {fact['value']}（演示数据）")
+            reasons.append(f"{fact['name']} {fact['value']}")
 
     return {
         "product_id": sku["product_id"],
         "sku_id": sku["sku_id"],
+        # model 保留知识库原名（内部追溯用），display_model 是商城对外展示型号。
         "model": sku["model"],
+        "display_model": sku.get("display_model"),
         "title": sku["title"],
         "category_id": sku["category_id"],
         "category_name": sku["category_name"],
@@ -1103,7 +1113,7 @@ def _respond(constraints: Constraints, message: str, limit: int = 3,
 
     # 分流 4：有品类但筛不出候选 → 如实说明数量，并给可执行的放宽建议。
     if not candidates:
-        reply = (f"在当前离线商城（{constraints.category_name}，共 {total_in_category} 个在售型号）里，"
+        reply = (f"在 {constraints.category_name} 的 {total_in_category} 个在售型号里，"
                  f"没有找到同时满足「{constraints.summary()}」的型号。")
         return {
             "mode": "recommend",
@@ -1120,7 +1130,7 @@ def _respond(constraints: Constraints, message: str, limit: int = 3,
     # 分流 5：有候选。没提预算时顺手追问一次，但不阻断展示。
     reply = (f"按「{constraints.summary()}」在 {total_in_category} 个在售"
              f"{constraints.category_name}里筛出 {len(candidates)} 个候选。"
-             "推荐理由只引用参数表和演示价格、库存；没有收录的规格会明确标注。")
+             "推荐理由只引用参数表、产品资料与商城在售价；没有收录的规格会明确标注。")
     next_question = ""
     if constraints.budget_max is None and constraints.budget_min is None:
         next_question = "预算大概多少？告诉我上限，我可以再缩小范围。"

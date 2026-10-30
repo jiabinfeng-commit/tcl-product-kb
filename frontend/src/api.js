@@ -1,6 +1,6 @@
-// 商城 API 的统一出口（P1–P4 只读 + P5 交易写）。
+// 商城 API 的统一出口。
 // 所有页面都通过 shopApi / formatXxx 访问后端，不直接写 fetch，
-// 便于统一处理错误文案、基础路径、身份头与购物车令牌。
+// 便于统一处理错误文案、基础路径、登录令牌与购物车令牌。
 
 import { cartTokenHeaders } from './cartToken'
 import { identityHeaders } from './identity'
@@ -74,11 +74,18 @@ const del = (path) => requestJson('DELETE', path)
 export const shopApi = {
   /** 品类导航：[{id, name, product_count, price_min, price_max}] */
   categories: () => get('/categories'),
-  /** 分页商品列表：params 可含 category/q/min_price/max_price/in_stock/limit/offset */
+  /** 分页商品列表：params 可含 category/q/min_price/max_price/in_stock/limit/offset/sort */
   products: (params) => get('/products', params),
   /** 商品详情：价格、库存、促销、参数与出处 */
   product: (productId) => get(`/products/${productId}`),
-  /** 演示数据概览 */
+  /** 首页聚合：横幅、品类、推荐、限时优惠、高分与新品 */
+  home: () => get('/home'),
+  /** 商品评价分页；rating 可选，只看某个星级 */
+  reviews: (productId, page = 1, size = 6, rating = null) =>
+    get(`/products/${productId}/reviews`, { page, size, rating }),
+  /** 提交真实购买评价；必须已完成订单且包含该商品 */
+  createReview: (body) => post('/reviews', body),
+  /** 商城概览 */
   stats: () => get('/stats'),
   /**
    * 自然语言导购。
@@ -102,7 +109,31 @@ export const shopApi = {
   sessionMessage: (sessionId, message, limit = 3, extractor = 'rule') =>
     post(`/sessions/${sessionId}/messages`, { message, limit, extractor }),
 
-  // ---- P5 交易写接口 ----
+  // ---- 账户 / 地址 / 收藏 / 优惠券 ----
+  /** 注册并直接登录：返回 {token, user} */
+  register: (phone, password, nickname = '') =>
+    post('/auth/register', { phone, password, nickname }),
+  /** 手机号 + 密码登录：返回 {token, user} */
+  login: (phone, password) => post('/auth/login', { phone, password }),
+  /** 注销当前令牌 */
+  logout: () => post('/auth/logout', {}),
+  /** 当前登录用户；游客返回 authenticated=false */
+  me: () => get('/auth/me'),
+  /** 修改昵称 / 头像种子 */
+  updateProfile: (body) => patch('/auth/me', body),
+  /** 地址簿 */
+  addresses: () => get('/addresses'),
+  createAddress: (body) => post('/addresses', body),
+  updateAddress: (id, body) => patch(`/addresses/${id}`, body),
+  deleteAddress: (id) => del(`/addresses/${id}`),
+  /** 收藏列表 / 收藏切换 */
+  favorites: () => get('/favorites'),
+  toggleFavorite: (productId) => post(`/favorites/${productId}`, {}),
+  /** 可领取优惠券 + 我的卡包 */
+  coupons: () => get('/coupons'),
+  claimCoupon: (code) => post(`/coupons/${encodeURIComponent(code)}/claim`, {}),
+
+  // ---- 购物车 / 订单 ----
   /** 读取当前身份购物车；没有令牌时返回空车，不创建数据库行 */
   cart: () => get('/cart'),
   /** 加购：首次调用创建购物车并返回 cart_token，超出可用库存返回 409 */
@@ -115,17 +146,40 @@ export const shopApi = {
   removeCartItem: (itemId) => del(`/cart/items/${itemId}`),
   /** 清空条目，保留购物车令牌 */
   clearCart: () => del('/cart'),
-  /** 下单：预留库存、写订单快照、清空购物车；幂等键 5 分钟防连点 */
-  createOrder: (cartToken, address = null) =>
-    post('/orders', { cart_token: cartToken, address }),
-  /** 当前身份订单列表（后端读取前先惰性清理超时订单） */
-  orders: (limit = 20, offset = 0) => get('/orders', { limit, offset }),
+  /** 勾选 / 取消勾选单个条目 */
+  selectCartItem: (itemId, selected) =>
+    patch(`/cart/items/${itemId}/select`, { selected }),
+  /** 全选 / 全不选 */
+  selectAllCart: (selected) => post('/cart/select-all', { selected }),
+  /** 登录后合并游客购物车 */
+  mergeCart: (cartToken) => post('/cart/merge', { cart_token: cartToken }),
+  /** 结算预览：小计、运费、优惠券、应付总额与默认地址 */
+  checkoutSummary: (params) => get('/checkout/summary', params),
+  /**
+   * 下单：预留库存、写订单快照、清空已选条目；幂等键 5 分钟防连点。
+   * options 可含 address_id / coupon_code / payment_method / shipping_method / remark。
+   */
+  createOrder: (cartToken, options = {}) =>
+    post('/orders', { cart_token: cartToken, ...options }),
+  /** 订单列表；status 用于订单中心分页签 */
+  orders: (limit = 20, offset = 0, status = '') =>
+    get('/orders', { limit, offset, status }),
   /** 单笔订单详情；不属于当前身份返回 404 */
   order: (orderId) => get(`/orders/${orderId}`),
-  /** mock 支付：created → paid，预留转实扣 */
-  payOrder: (orderId) => post(`/orders/${orderId}/pay`, {}),
+  /** 支付：created → paid，预留转实扣 */
+  payOrder: (orderId, method = null, channel = null) =>
+    post(`/orders/${orderId}/pay`, { method, channel }),
   /** 取消未支付订单并释放预留；已支付订单 409 */
   cancelOrder: (orderId) => post(`/orders/${orderId}/cancel`, {}),
+  /** 物流轨迹 */
+  logistics: (orderId) => get(`/orders/${orderId}/logistics`),
+  /** 提醒发货：待发货 → 待收货 */
+  shipOrder: (orderId) => post(`/orders/${orderId}/ship`, {}),
+  /** 确认收货：待收货 → 已完成 */
+  confirmOrder: (orderId) => post(`/orders/${orderId}/confirm`, {}),
+  /** 申请退款：原路退回并恢复库存与优惠券 */
+  refundOrder: (orderId, reason = '') =>
+    post(`/orders/${orderId}/refund`, { reason }),
 
   // ---- P6 售后接口 ----
   /** 三流分派：返回 {stream, intent, reason}，用于排查一句话该进哪个入口 */
@@ -187,6 +241,13 @@ export function mediaUrl(value) {
 /** 价格格式化；非数字传入按 0 处理，避免页面出现 ¥NaN */
 export function formatPrice(value) {
   return priceFormat.format(Number(value) || 0)
+}
+
+/** 数量格式化：超过 1 万显示「1.2万」，用于销量与评价数。 */
+export function formatCount(value) {
+  const number = Number(value) || 0
+  if (number >= 10000) return `${(number / 10000).toFixed(1).replace(/\.0$/, '')}万`
+  return String(number)
 }
 
 /** 日期格式化：后端给 ISO 字符串；无法解析时返回空串，由页面决定如何占位 */

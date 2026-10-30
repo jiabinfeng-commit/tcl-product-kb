@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -267,24 +268,46 @@ class StorageConfig(BaseModel):
 
 class ModelConfig(BaseModel):
     name: str
-    provider: Literal["cloud", "disabled"] = "disabled"
+    # local = 本机推理服务（如 Ollama）。只允许 loopback 明文 HTTP，不需要 api_key。
+    provider: Literal["cloud", "local", "disabled"] = "disabled"
     base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     api_key_env: str = "DASHSCOPE_API_KEY"
     dimensions: int = Field(1024, ge=1)
     batch_size: int = Field(20, ge=1, le=20)
     timeout: float = Field(60.0, gt=0)
-    token_budget: int = Field(1_000_000, ge=0)
-    budget_scope: str = ""
-    budget_ledger: str = ""
     # Kept only for old config compatibility; no runtime loads local weights.
     local_path: str = ""
     device: Literal["auto", "cpu", "mps", "cuda"] = "auto"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_removed_budget(cls, data):
+        """额度限制已整体移除，残留的键必须报错而不是被静默忽略。
+
+        pydantic 默认 extra='ignore'，若只是删字段，配置里写着
+        `token_budget: 1000000` 也不会报错——使用者会以为它还在管事。
+        """
+        if isinstance(data, dict):
+            stale = sorted({"token_budget", "budget_scope", "budget_ledger"} & set(data))
+            if stale:
+                raise ValueError(
+                    f"嵌入额度限制已移除，请从配置中删除 {', '.join(stale)}；"
+                    "现在不设任何用量上限"
+                )
+        return data
 
     @model_validator(mode="after")
     def _cloud_endpoint(self) -> "ModelConfig":
         if self.provider == "cloud" and (not self.name or not self.api_key_env
                                           or not self.base_url.startswith("https://")):
             raise ValueError("云模型需配置 name、HTTPS base_url 与 api_key_env")
+        if self.provider == "local":
+            # 放行 loopback 的明文 HTTP 是为了不强迫本地开发给 Ollama 配 TLS；
+            # 但任何非本机地址都不能借这个口子绕过 HTTPS。
+            if not self.name:
+                raise ValueError("本地模型需配置 name")
+            if urlsplit(self.base_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
+                raise ValueError("本地模型 base_url 必须指向 127.0.0.1 / localhost / ::1")
         return self
 
 

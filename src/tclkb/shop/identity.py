@@ -14,10 +14,15 @@
 from __future__ import annotations
 
 import json
+import re
 
 from ..storage import pg
 
 DEFAULT_USER_ID = "demo-user"
+
+# P9 注册用户的业务标识：U + 10 位十六进制。允许这类 id 通过请求头回落，
+# 使登录后的页面无需改所有旧接口的签名；令牌校验在 accounts 层完成。
+REGISTERED_ID_RE = re.compile(r"^U[A-F0-9]{10}$")
 
 # 演示身份白名单。id 同时是 conv_session/shop_cart/shop_order 的 user_id。
 DEMO_USERS = [
@@ -48,12 +53,25 @@ DEMO_USER_IDS = {user["id"] for user in DEMO_USERS}
 
 
 def resolve_user_id(raw: str | None) -> str:
-    """把请求头里的身份 id 规范成白名单内的值。
+    """把请求头里的身份 id 规范成合法值。
 
-    空值/未知值回落到 demo-user；不做 401，因为这是演示登录，不是鉴权。
+    - P4 演示身份白名单内的值原样返回；
+    - P9 注册用户（U + 10 位十六进制）在数据库中确实存在时原样返回；
+    - 空值/未知值回落到 demo-user，保证旧回归脚本不带令牌也能跑。
+
+    令牌校验由 ``accounts.resolve_identity`` 负责；这里只处理请求头回落。
     """
     value = (raw or "").strip()
-    return value if value in DEMO_USER_IDS else DEFAULT_USER_ID
+    if value in DEMO_USER_IDS:
+        return value
+    if REGISTERED_ID_RE.match(value):
+        try:
+            from . import accounts
+            if accounts.user_exists(value):
+                return value
+        except Exception:  # noqa: BLE001 - 迁移未执行时按未知用户处理
+            pass
+    return DEFAULT_USER_ID
 
 
 def ensure_demo_profiles() -> dict:

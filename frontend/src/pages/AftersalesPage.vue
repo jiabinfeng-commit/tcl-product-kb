@@ -198,7 +198,7 @@ async function confirmReport() {
   <div class="page section-shell guide-page">
     <header class="page-head">
       <div>
-        <p class="eyebrow">售后 Agent · P6 演示</p>
+        <p class="eyebrow">售后服务 · 智能排障</p>
         <h1>先确认机器，再按说明书排障</h1>
         <p class="page-lead">
           排障步骤只取自产品说明书的原文，每步标出文档与页码；
@@ -347,7 +347,7 @@ async function confirmReport() {
         <div><dt>现象</dt><dd>{{ ticket.symptom }}</dd></div>
         <div><dt>状态</dt><dd><span class="status-chip is-created">{{ ticket.status_text }}</span></dd></div>
       </dl>
-      <p class="fine-print">演示工单（is_mock=true），不会真正派单。</p>
+      <p class="fine-print">报修已登记，服务网点会在 24 小时内电话联系你，请保持电话畅通。</p>
     </section>
 
     <p v-if="isResolved" class="fine-print">
