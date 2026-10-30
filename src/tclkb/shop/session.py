@@ -115,7 +115,7 @@ def _empty_state() -> dict:
         turn         已完成的用户轮数。
         recent_user  最近 3 条用户原话，只用于「先报规格、后说品类」时补解析。
     """
-    return {"constraints": None, "asked": [], "pending": "", "turn": 0,
+    return {"version": 2, "constraints": None, "asked": [], "pending": "", "turn": 0,
             "recent_user": []}
 
 
@@ -179,15 +179,19 @@ def create_session(user_id: str = DEFAULT_USER_ID) -> dict:
             "id": row[0], "role": row[1], "content": row[2],
             "payload": row[3] or {}, "created_at": row[4].isoformat(),
         } for row in cur.fetchall()]
-    return {"session_id": session_id, "state": state, "messages": messages,
-            "notice": store.DEMO_NOTICE}
+    return {"session_id": session_id, "user_id": user_id, "state": state,
+            "messages": messages, "notice": store.DEMO_NOTICE}
 
 
-def get_session(session_id: str) -> dict | None:
-    """读取会话与最近消息；不存在返回 None，由 HTTP 层转 404。"""
+def get_session(session_id: str, user_id: str | None = None) -> dict | None:
+    """读取会话与最近消息；不存在或不属于该用户返回 None（HTTP 转 404）。
+
+    user_id 为 None 时不做归属校验，仅供内部脚本/测试使用；
+    HTTP 入口始终传入请求头解析出的身份，避免读到别人的会话。
+    """
     with pg.connect() as conn, conn.cursor() as cur:
         row = _fetch_session(cur, session_id)
-        if row is None:
+        if row is None or (user_id is not None and row[1] != user_id):
             return None
         messages = _messages(cur, session_id)
     return {
@@ -276,6 +280,24 @@ def merge_constraints(previous: guide.Constraints | None, message: str,
     merged = guide.Constraints.from_dict(previous.to_dict())
     past = list(history or [])
 
+    # ⓪ 否定与场景：否定取并集；用户重新正面提到某个被排除项时，解除该排除。
+    merged.excluded_energy_levels = list(dict.fromkeys(
+        [*merged.excluded_energy_levels, *fresh.excluded_energy_levels]))
+    merged.excluded_categories = list(dict.fromkeys(
+        [*merged.excluded_categories, *fresh.excluded_categories]))
+    if fresh.category and fresh.category in merged.excluded_categories:
+        merged.excluded_categories = [cid for cid in merged.excluded_categories
+                                      if cid != fresh.category]
+    if fresh.energy_level and fresh.energy_level in merged.excluded_energy_levels:
+        merged.excluded_energy_levels = [level for level in merged.excluded_energy_levels
+                                          if level != fresh.energy_level]
+    merged.negation_warning = fresh.negation_warning
+    if fresh.scenario:
+        merged.scenario = fresh.scenario
+        merged.scenario_name = fresh.scenario_name
+        merged.scenario_keywords = list(fresh.scenario_keywords)
+    # 如果上一轮品类被本轮明确排除，先清掉，避免「不要冰箱」后还筛冰箱。
+
     # ① 品类与歧义
     if fresh.ambiguous_categories:
         merged.category = None
@@ -296,7 +318,12 @@ def merge_constraints(previous: guide.Constraints | None, message: str,
             _merge_slots(merged, guide.parse_slots(text, fresh.category))
     else:
         # 本轮没提品类：沿用上一轮，并用上一轮品类解析槽位。
+        # 但「不要冰箱」这种否定会把上一轮品类清掉，交给下一轮追问。
         merged.ambiguous_categories = []
+        if merged.category and merged.category in fresh.excluded_categories:
+            merged.category = None
+            merged.category_name = None
+            merged.slots = []
         if merged.category:
             _merge_slots(merged, guide.parse_slots(message, merged.category))
 
@@ -306,10 +333,12 @@ def merge_constraints(previous: guide.Constraints | None, message: str,
     # ③ 能效与有货
     if fresh.energy_level:
         merged.energy_level = fresh.energy_level
-    if fresh.in_stock:
-        merged.in_stock = True
-    elif any(word in message for word in CANCEL_STOCK_WORDS):
+    # 取消话术要先判断：「有货没货都行」本身含「有货」，
+    # 若先看 fresh.in_stock 会被误判成「只要现货」，取消永远不生效。
+    if any(word in message for word in CANCEL_STOCK_WORDS):
         merged.in_stock = False
+    elif fresh.in_stock:
+        merged.in_stock = True
 
     merged.message = message
     return merged, meta
@@ -418,19 +447,20 @@ def _history_payload(result: dict) -> dict:
 
 
 def handle_message(session_id: str, message: str, limit: int = 3,
-                   extractor: str = "rule") -> dict | None:
+                   extractor: str = "rule", user_id: str | None = None) -> dict | None:
     """处理一轮对话：合并约束 → 分流 → 追问 → 落库。
 
     返回给前端的结构 = 单轮 answer（与 /guide 相同）+ 两个附加字段：
         clarification  结构化追问（可能为 None）
         session        {id, turn, asked, pending}
 
-    会话不存在返回 None（HTTP 404）；message 为空按单轮规则追问，不写会话状态。
+    会话不存在或不属于 user_id 返回 None（HTTP 404）；
+    message 为空按单轮规则追问，不写会话状态。
     """
     message = (message or "").strip()
     with pg.connect() as conn, conn.cursor() as cur:
         row = _fetch_session(cur, session_id)
-        if row is None:
+        if row is None or (user_id is not None and row[1] != user_id):
             return None
         state = row[3] or _empty_state()
         # 兼容旧状态/手工写入：缺字段时补默认值，避免 KeyError。
@@ -440,7 +470,8 @@ def handle_message(session_id: str, message: str, limit: int = 3,
         if not message:
             result = guide.guide("", limit, "rule")
             result["clarification"] = None
-            result["session"] = {"id": session_id, "turn": state["turn"],
+            result["session"] = {"id": session_id, "user_id": row[1],
+                                 "turn": state["turn"],
                                  "asked": state["asked"], "pending": state["pending"]}
             return result
 
@@ -474,7 +505,8 @@ def handle_message(session_id: str, message: str, limit: int = 3,
             # 用户明确跳过：把当前 pending 记为已问，下一轮不再重复。
             pending = ""
         result["clarification"] = clarification
-        result["session"] = {"id": session_id, "turn": state["turn"] + 1,
+        result["session"] = {"id": session_id, "user_id": row[1],
+                             "turn": state["turn"] + 1,
                              "asked": asked, "pending": pending}
 
         # 落库：先写用户消息，再写工具消息（每条 trace 一条），最后写助手回复。
@@ -496,6 +528,7 @@ def handle_message(session_id: str, message: str, limit: int = 3,
               json.dumps(_history_payload(result), ensure_ascii=False, default=str)))
 
         new_state = {
+            "version": 2,
             "constraints": constraints.to_dict(),
             "asked": asked,
             "pending": pending,

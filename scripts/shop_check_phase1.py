@@ -209,10 +209,11 @@ class ShopPhase1Checks(unittest.TestCase):
         # 只读接口不得写任何商业表/会话表。
         self.assertEqual(before, after)
         # conv_session / conv_message 自 P3-C 起有合法写入（多轮会话），
-        # 不再要求全局为空；其余写入表在 P5/P6/P7 接入前仍应为空。
+        # crm_profile 自 P4 起有 2 条演示档案（启动时幂等写入）。
+        # 其余写入表在 P5/P6/P7 接入前仍应为空。
         self.assertTrue(all(after[t] == 0 for t in (
             "shop_cart", "shop_cart_item", "shop_order", "shop_order_item",
-            "shop_lead", "svc_order", "crm_profile", "crm_device")))
+            "shop_lead", "svc_order", "crm_device")))
 
     def test_08_categories_and_stats(self):
         client = self._client

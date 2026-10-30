@@ -25,15 +25,42 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from typing import Callable, Literal
 
+import yaml
 from pydantic import BaseModel, Field, model_validator
 
 from . import guide, knowledge, store
 
+CONFIG_DIR = Path(__file__).resolve().parents[3] / "config" / "categories"
+
+
+@lru_cache(maxsize=1)
+def category_ids() -> tuple[str, ...]:
+    """从 config/categories/*.yaml 读出品类 id。
+
+    为什么不再手写：P4 之前这里硬编码 5 个，配置已经有 6 个
+    （smart_lock），工具层调 smart_lock 会被 Pydantic 直接拒绝。
+    改成配置驱动后，加品类只需要加 yaml，符合 docs/16 的承诺。
+    """
+    ids: list[str] = []
+    for path in sorted(CONFIG_DIR.glob("*.yaml")):
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except Exception:  # noqa: BLE001 - 单个坏配置不影响其他品类
+            continue
+        value = str(data.get("id") or "").strip()
+        if value and value not in ids:
+            ids.append(value)
+    # 配置目录缺失时保留最小可用集合，避免服务因文件问题起不来。
+    return tuple(ids) or ("tv", "refrigerator", "air_conditioner", "washer", "monitor")
+
+
 # 支持的品类与槽位类型。用 Literal 而不是 str：
 # 非法值在 Pydantic 层就被拒绝，MCP 客户端还能直接看到枚举。
-CategoryId = Literal["tv", "refrigerator", "air_conditioner", "washer", "monitor"]
+CategoryId = Literal[tuple(category_ids())]
 SlotKind = Literal["screen_size_in", "monitor_size_in", "volume_l", "cooling_w", "wash_kg"]
 
 

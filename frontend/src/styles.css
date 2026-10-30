@@ -221,6 +221,35 @@ code {
   color: var(--muted);
 }
 
+/* 演示身份选择器（P4）：会话、购物车、订单都按这个身份隔离。 */
+.identity-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.identity-picker select {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.identity-picker select:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
 .count-badge {
   display: inline-flex;
   align-items: center;
@@ -1555,6 +1584,12 @@ code {
   color: #a35b00;
 }
 
+/* 场景命中标记（P4）：与「模型理解」区分开，紫底表示排序偏好来源。 */
+.mode-chip.is-scenario {
+  background: #f1ecfd;
+  color: #5b3fa8;
+}
+
 .example-row {
   display: flex;
   flex-wrap: wrap;
@@ -1658,6 +1693,38 @@ code {
   color: #6b5a35;
   font-size: 13px;
   line-height: 1.8;
+}
+
+/* 放宽建议按钮（P4）：点一下就把新条件发回去重试；不可点的建议置灰。 */
+.relax-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.relax-chip {
+  padding: 6px 12px;
+  border: 1px solid #e2c374;
+  border-radius: 999px;
+  background: #fff;
+  color: #6b5a35;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.relax-chip:hover:not(:disabled) {
+  background: #fff3d6;
+}
+
+.relax-chip:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.relax-chip:disabled {
+  cursor: default;
+  opacity: 0.65;
 }
 
 .next-question {

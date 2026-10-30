@@ -88,7 +88,18 @@ def create_app() -> FastAPI:
 
     @app.on_event("startup")
     def _warm() -> None:
-        """启动时预热：加载索引 + 测 DB 连通。失败不阻塞启动（/api/health 会报）。"""
+        """启动时预热：校验场景配置、写演示身份、加载索引。
+
+        场景配置校验失败必须**拒绝启动**（docs/23 §4.2）：错误的出处或
+        不存在的参数 key 如果被放过去，场景会看起来生效、实际没筛任何东西。
+        索引/身份失败只告警，不阻塞服务。
+        """
+        from ..shop import identity, scenarios
+        scenarios.load_all(strict=True)
+        try:
+            identity.ensure_demo_profiles()
+        except Exception as e:  # noqa: BLE001
+            print(f"[warn] 演示身份写入失败：{e}")
         from .pipeline import get_pipeline
         try:
             get_pipeline()

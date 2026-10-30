@@ -1,11 +1,23 @@
 <script setup>
 import { nextTick, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
-import { cartCount } from './demoStore'
+import { cartCount, clearCart, clearOrders } from './demoStore'
+import { currentUserId, demoUsers, setCurrentUser } from './identity'
 import { knowledgeBaseUrl } from './api'
 
 const route = useRoute()
 const main = ref(null)
+
+/**
+ * 切换演示身份（P4 mock 登录）。
+ * 购物车与订单是身份私有数据，切换时必须先清掉本地副本，
+ * 否则游客会看到上一个身份的购物车；导购会话由 GuidePage 监听事件后重建。
+ */
+function switchUser(event) {
+  clearCart()
+  clearOrders()
+  setCurrentUser(event.target.value)
+}
 
 // 路由切换后把焦点移回主区域，读屏用户不会停留在旧页面内容上。
 // preventScroll 避免焦点移动打断浏览器的滚动恢复。
@@ -44,6 +56,15 @@ watch(
         <RouterLink to="/orders" class="nav-link" active-class="is-active">订单</RouterLink>
         <a :href="knowledgeBaseUrl" class="nav-link nav-link-muted">产品知识库</a>
       </nav>
+
+      <label class="identity-picker" title="演示身份：会话、购物车与订单按身份隔离">
+        <span class="identity-label">身份</span>
+        <select :value="currentUserId" aria-label="切换演示身份" @change="switchUser">
+          <option v-for="user in demoUsers" :key="user.id" :value="user.id">
+            {{ user.name }}
+          </option>
+        </select>
+      </label>
     </div>
   </header>
 

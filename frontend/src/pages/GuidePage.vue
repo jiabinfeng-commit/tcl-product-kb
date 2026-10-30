@@ -2,7 +2,7 @@
 // 导购页（P3-C）：多轮对话 + 单轮结果卡片。
 // 页面只负责展示：约束解析、状态继承、筛选与事实装配全部在后端。
 // 会话 id 存在 sessionStorage，刷新页面会从 /sessions/{id} 恢复文字记录。
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { formatPrice, mediaUrl, shopApi } from '../api'
 import { addToCart } from '../demoStore'
@@ -49,12 +49,19 @@ const constraintChips = computed(() => {
     chips.push(`${slot.label}：${slot.value}${unit}`)
   }
   if (c.energy_level) chips.push(`${c.energy_level}能效`)
+  // 否定条件单独展示，让用户看到「系统确实排除了」，而不是候选莫名变少。
+  for (const level of c.excluded_energy_levels || []) chips.push(`排除${level}能效`)
+  for (const name of c.excluded_category_names || []) chips.push(`排除${name}`)
   if (c.in_stock) chips.push('只看有货')
+  if (c.scenario_name) chips.push(`${c.scenario_name}场景`)
   return chips
 })
 
 // 结构化追问：{topic, question, options:[{label,value}]}
 const clarification = computed(() => result.value?.clarification || null)
+
+// P4 场景偏好：{id, name, matched_keywords, mappings, ...}；只影响排序，不改变硬筛选。
+const scenario = computed(() => result.value?.scenario || null)
 
 // 会话进度：第几轮、已追问几次（最多 2 次，由后端保证）
 const sessionMeta = computed(() => result.value?.session || null)
@@ -97,7 +104,34 @@ async function restoreSession() {
   }
 }
 
-onMounted(restoreSession)
+/**
+ * 清掉本地会话：会话 id、对话记录与本轮结果一起丢。
+ * 身份切换后旧会话属于上一个用户，后端也会拒绝访问（404），
+ * 所以这里不尝试迁移，直接开新对话。
+ */
+function clearLocalSession() {
+  sessionId.value = ''
+  window.sessionStorage.removeItem(SESSION_KEY)
+  transcript.value = []
+  result.value = null
+  error.value = ''
+  message.value = ''
+}
+
+/** 身份切换回调：由 App.vue 的 topbar 选择器广播。 */
+function onIdentityChange() {
+  clearLocalSession()
+}
+
+onMounted(() => {
+  restoreSession()
+  window.addEventListener('tclshop:identity-changed', onIdentityChange)
+})
+
+// 离开页面时移除监听，避免组件卸载后仍被全局事件持有。
+onBeforeUnmount(() => {
+  window.removeEventListener('tclshop:identity-changed', onIdentityChange)
+})
 
 /**
  * 发送一句话：先确保有会话，再追加用户气泡、请求后端、追加助手气泡。
@@ -143,14 +177,18 @@ function useOption(option) {
   send(option.value)
 }
 
+/**
+ * 点击放宽建议（P4）：后端给的建议带 value，点一下就把新条件发回去重试。
+ * value 为空表示只能手改，按钮置灰，不制造「点了没反应」的困惑。
+ */
+function useRelaxation(tip) {
+  if (!tip?.value || loading.value) return
+  send(tip.value)
+}
+
 /** 开一段新对话：清掉本地会话 id、记录和本轮结果，立即建新会话。 */
 function resetSession() {
-  sessionId.value = ''
-  window.sessionStorage.removeItem(SESSION_KEY)
-  transcript.value = []
-  result.value = null
-  error.value = ''
-  message.value = ''
+  clearLocalSession()
   ensureSession().catch((err) => { error.value = err.message })
 }
 
@@ -168,6 +206,7 @@ const categoryLabels = {
   air_conditioner: '空调',
   washer: '洗衣机',
   monitor: '显示器',
+  smart_lock: '智能门锁',
 }
 
 /**
@@ -313,6 +352,11 @@ function add(candidate) {
               {{ result.mode === 'knowledge' ? '资料检索' : result.refused ? '无候选' : '选型结果' }}
             </span>
             <span
+              v-if="scenario"
+              class="mode-chip is-scenario"
+              :title="`命中的场景词：${(scenario.matched_keywords || []).join('、')}。场景只影响排序，不改变筛选条件。`"
+            >场景：{{ scenario.name }}</span>
+            <span
               v-if="result.extractor?.source === 'llm'"
               class="mode-chip is-llm"
               title="模型只负责把需求解析成结构化条件"
@@ -347,10 +391,18 @@ function add(candidate) {
 
         <template v-if="result.refused && !clarification">
           <div v-if="result.relaxations?.length" class="relax-box">
-            <p class="relax-title">可以这样放宽：</p>
-            <ul>
-              <li v-for="tip in result.relaxations" :key="tip">{{ tip }}</li>
-            </ul>
+            <p class="relax-title">可以这样放宽（点一下就重试）：</p>
+            <div class="relax-options">
+              <button
+                v-for="(tip, index) in result.relaxations"
+                :key="index"
+                type="button"
+                class="relax-chip"
+                :class="{ 'is-static': !tip.value }"
+                :disabled="loading || !tip.value"
+                @click="useRelaxation(tip)"
+              >{{ tip.label }}</button>
+            </div>
           </div>
           <p v-if="result.next_question" class="next-question">{{ result.next_question }}</p>
         </template>

@@ -2,6 +2,8 @@
 // 所有页面都通过 shopApi / formatXxx 访问后端，不直接写 fetch，
 // 便于统一处理错误文案、基础路径和开发/生产差异。
 
+import { identityHeaders } from './identity'
+
 const API_BASE = import.meta.env.VITE_SHOP_API_BASE || '/api/shop'
 
 // 产品知识库是另一个页面（FastAPI 根路径 `/`）。
@@ -24,7 +26,9 @@ async function request(path, params = {}) {
   }
   let response
   try {
-    response = await fetch(url, { headers: { Accept: 'application/json' } })
+    response = await fetch(url, {
+      headers: { Accept: 'application/json', ...identityHeaders() },
+    })
   } catch {
     throw new Error('无法连接商城服务，请确认后端已启动')
   }
@@ -50,7 +54,11 @@ async function post(path, body) {
   try {
     response = await fetch(new URL(`${API_BASE}${path}`, window.location.origin), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...identityHeaders(),
+      },
       body: JSON.stringify(body),
     })
   } catch {

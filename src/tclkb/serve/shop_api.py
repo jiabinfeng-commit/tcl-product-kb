@@ -13,11 +13,11 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..shop import guide, knowledge, session, store, toolkit
+from ..shop import guide, identity, knowledge, session, store, toolkit
 
 router = APIRouter(prefix="/api/shop", tags=["shop"])
 
@@ -145,38 +145,56 @@ class SessionMessageIn(BaseModel):
 
 
 @router.post("/sessions", status_code=201)
-def create_session_api() -> dict:
+def create_session_api(x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
     """新建导购会话，返回 session_id、初始状态与欢迎语。
 
-    当前没有登录体系，会话使用固定的演示用户；接入登录后由鉴权层替换。
+    P4 mock 登录：X-Demo-User 决定会话归属；未知值回落到 demo-user。
+    这不是鉴权——接入真实登录后只需把请求头换成 token 解析。
     """
-    return session.create_session()
+    user_id = identity.resolve_user_id(x_demo_user)
+    return session.create_session(user_id=user_id)
 
 
 @router.get("/sessions/{session_id}")
-def get_session_api(session_id: str) -> dict:
-    """读取会话与最近消息，用于刷新页面后恢复对话。"""
-    found = session.get_session(session_id)
+def get_session_api(session_id: str,
+                    x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """读取会话与最近消息；不属于当前身份时同样返回 404，避免泄露存在性。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    found = session.get_session(session_id, user_id=user_id)
     if found is None:
         raise HTTPException(404, "未找到这个会话")
     return found
 
 
 @router.post("/sessions/{session_id}/messages")
-def session_message_api(session_id: str, body: SessionMessageIn) -> dict:
+def session_message_api(session_id: str, body: SessionMessageIn,
+                        x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
     """推进一轮多轮导购：继承上一轮约束 → 筛选/检索 → 结构化追问。
 
-    message 为空时 Pydantic 直接 422；会话不存在 404；未知抽取器 400。
+    message 为空时 Pydantic 直接 422；会话不存在或不属于当前身份 404；
+    未知抽取器 400。
     """
+    user_id = identity.resolve_user_id(x_demo_user)
     try:
         result = session.handle_message(session_id, body.message,
                                         limit=body.limit,
-                                        extractor=body.extractor)
+                                        extractor=body.extractor,
+                                        user_id=user_id)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if result is None:
         raise HTTPException(404, "未找到这个会话")
     return result
+
+
+@router.get("/me")
+def me_api(x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """当前身份与演示档案；demo-guest 返回 profile=None（无档案）。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    return {"user_id": user_id, "profile": identity.profile(user_id),
+            "users": [{key: user[key] for key in ("id", "name", "note")}
+                      for user in identity.DEMO_USERS],
+            "notice": store.DEMO_NOTICE}
 
 
 @router.post("/compare")

@@ -1,0 +1,58 @@
+# 老人独居场景。关注大屏、音量与低噪，仍由用户自己决定是否采纳。
+id: elderly
+name: 老人独居
+covers: [tv, refrigerator, air_conditioner, washer]
+keywords: [老人, 长辈, 爸妈, 父母, 独居, 年纪大, 视力, 听力]
+triggers: [老人, 长辈, 独居]
+
+mappings:
+  - category: tv
+    dimension: 屏幕尺寸
+    param_name: screen_size
+    match: "大屏更易看清"
+    prefer: high
+    evidence:
+      source_doc: "55T7E"
+      page: 23
+      quote: "约139cm"
+
+  - category: tv
+    dimension: 扬声器功率
+    param_name: speaker_power
+    match: "功率越高，音量余量越大"
+    prefer: high
+    evidence:
+      source_doc: "55T7E"
+      page: 23
+      quote: "2*10W(±15%)"
+
+  - category: refrigerator
+    dimension: 噪声
+    param_name: noise_level
+    match: "越低越好"
+    prefer: low
+    evidence:
+      source_doc: "BCD-188WF2"
+      page: 7
+      quote: "38dB A( )"
+
+  - category: air_conditioner
+    dimension: 能效
+    param_name: apf
+    match: "APF 越高越省电"
+    prefer: high
+    evidence:
+      source_doc: "KFR-51L/AD5a+B1(升级款)"
+      page: 32
+      quote: "4.95"
+
+  - category: washer
+    dimension: 能效
+    param_name: energy_level
+    match: "优先一级能效"
+    prefer: contains
+    target: "一级"
+    evidence:
+      source_doc: "XQG100-P600HB"
+      page: 24
+      quote: "1级"

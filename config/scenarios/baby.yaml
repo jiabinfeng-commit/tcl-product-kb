@@ -1,0 +1,58 @@
+# 母婴家庭场景。场景只决定同品类内优先看哪些参数，不做硬筛选。
+# 每条 mapping 的 quote 都能在对应文档的对应页找到（切片或 PDF 原文）。
+id: baby
+name: 母婴家庭
+covers: [washer, refrigerator, air_conditioner]
+keywords: [宝宝, 婴儿, 婴童, 母婴, 新生儿, 孕妇, 儿童, 小孩, 月龄]
+triggers: [母婴, 宝宝, 婴儿, 新生儿]
+
+mappings:
+  - category: washer
+    dimension: 洗涤容量
+    param_name: wash_spin
+    match: "优先大容量，减少分批洗涤"
+    prefer: high
+    evidence:
+      source_doc: "XQG100-P600HB"
+      page: 24
+      quote: "10.0/10.0kg"
+
+  - category: washer
+    dimension: 烘干容量
+    param_name: drying_capacity
+    match: "有烘干需求时优先看烘干容量"
+    prefer: high
+    evidence:
+      source_doc: "XQG100-P600HB"
+      page: 24
+      quote: "6kg"
+
+  - category: refrigerator
+    dimension: 总容积
+    param_name: total_volume
+    match: "多人家庭优先大容积"
+    prefer: high
+    evidence:
+      source_doc: "BCD-188WF2"
+      page: 7
+      quote: "188L"
+
+  - category: refrigerator
+    dimension: 噪声
+    param_name: noise_level
+    match: "越低越好"
+    prefer: low
+    evidence:
+      source_doc: "BCD-188WF2"
+      page: 7
+      quote: "38dB A( )"
+
+  - category: air_conditioner
+    dimension: 能效
+    param_name: apf
+    match: "APF 越高越省电"
+    prefer: high
+    evidence:
+      source_doc: "KFR-51L/AD5a+B1(升级款)"
+      page: 32
+      quote: "4.95"

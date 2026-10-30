@@ -26,7 +26,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from . import knowledge, store
+from . import knowledge, multi_intent, negation, scenarios, store
 
 # 品类口语词 → 品类 id。只做「命中即认为提到」，不做优先级；
 # 同时命中多个品类会交给 parse_category 判成歧义，而不是随便挑一个。
@@ -36,6 +36,16 @@ CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
     "air_conditioner": ("空调", "挂机", "柜机", "冷暖"),
     "washer": ("洗衣机", "洗烘", "滚筒", "波轮"),
     "monitor": ("显示器", "电竞屏", "办公屏"),
+    # smart_lock 目前没有在售 SKU，但配置里已有品类；先认词，
+    # 等商品接入后不需要再改解析代码（对应 docs/24 R1）。
+    "smart_lock": ("智能门锁", "智能锁", "指纹锁", "密码锁", "门锁"),
+}
+
+# 品类 id → 中文名。用于否定/场景摘要等没有数据库品类列表的场景，
+# 避免把 air_conditioner 这种 id 直接展示给用户。
+CATEGORY_NAMES: dict[str, str] = {
+    "tv": "电视", "refrigerator": "冰箱", "air_conditioner": "空调",
+    "washer": "洗衣机", "monitor": "显示器", "smart_lock": "智能门锁",
 }
 
 # 每个品类「最值得展示」的参数 key，按顺序取。
@@ -61,6 +71,10 @@ SLOT_LABELS = {
     "cooling_w": "制冷量",
     "wash_kg": "洗涤容量",
 }
+
+# 这些说法表示「不再要求现货」，命中时不能因为句子里含「有货」就设 in_stock。
+# 与 session.CANCEL_STOCK_WORDS 保持一致；此处单独定义是为了不让 guide 反向依赖 session。
+STOCK_CANCEL_WORDS = ("有货没货都行", "不限有货", "不限制有货", "库存不限", "缺货也行")
 
 # 这些词更像「查资料/排障」，不是选型；命中后走文档检索而不是商品筛选。
 KNOWLEDGE_QUERY_MARKERS = (
@@ -134,6 +148,12 @@ class Constraints:
         energy_level         能效等级「一级/二级/三级」；没提为 None。
         in_stock             用户是否要求「只看有货/现货」。
         ambiguous_categories 同时命中的多个品类中文名；非空时主流程会追问，不筛选。
+        excluded_energy_levels  用户明确排除的能效等级（P4，如「不要一级能效」）。
+        excluded_categories     用户明确排除的品类 id（P4，如「不要冰箱」）。
+        negation_warning        否定表达无法确定作用域时的提示；空串表示正常。
+        scenario                命中的场景 id（P4，如 baby）；未命中为 None。
+        scenario_name           场景中文名，展示用。
+        scenario_keywords       命中的场景触发词，用于回显「为什么命中」。
     """
 
     message: str
@@ -146,6 +166,12 @@ class Constraints:
     energy_level: str | None = None
     in_stock: bool = False
     ambiguous_categories: list[str] = field(default_factory=list)
+    excluded_energy_levels: list[str] = field(default_factory=list)
+    excluded_categories: list[str] = field(default_factory=list)
+    negation_warning: str = ""
+    scenario: str | None = None
+    scenario_name: str | None = None
+    scenario_keywords: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         """序列化成 API/trace 使用的结构；预算统一标 is_mock=true。"""
@@ -158,6 +184,17 @@ class Constraints:
             "energy_level": self.energy_level,
             "in_stock": self.in_stock,
             "ambiguous_categories": self.ambiguous_categories,
+            "excluded_energy_levels": self.excluded_energy_levels,
+            "excluded_categories": self.excluded_categories,
+            # 前端条件标签直接展示中文名，不需要在前端再维护一份品类映射。
+            "excluded_category_names": [
+                CATEGORY_NAMES.get(category_id, category_id)
+                for category_id in self.excluded_categories
+            ],
+            "negation_warning": self.negation_warning,
+            "scenario": self.scenario,
+            "scenario_name": self.scenario_name,
+            "scenario_keywords": self.scenario_keywords,
         }
 
     @classmethod
@@ -179,6 +216,12 @@ class Constraints:
             energy_level=data.get("energy_level"),
             in_stock=bool(data.get("in_stock")),
             ambiguous_categories=list(data.get("ambiguous_categories") or []),
+            excluded_energy_levels=list(data.get("excluded_energy_levels") or []),
+            excluded_categories=list(data.get("excluded_categories") or []),
+            negation_warning=str(data.get("negation_warning") or ""),
+            scenario=data.get("scenario"),
+            scenario_name=data.get("scenario_name"),
+            scenario_keywords=list(data.get("scenario_keywords") or []),
         )
 
     def summary(self) -> str:
@@ -203,6 +246,12 @@ class Constraints:
             parts.append(f"{self.energy_level}能效")
         if self.in_stock:
             parts.append("只看有货")
+        for level in self.excluded_energy_levels:
+            parts.append(f"排除{level}能效")
+        for category_id in self.excluded_categories:
+            parts.append(f"排除{CATEGORY_NAMES.get(category_id, category_id)}")
+        if self.scenario_name:
+            parts.append(f"{self.scenario_name}场景")
         return "、".join(parts) or "未提取到明确条件"
 
 
@@ -354,7 +403,19 @@ def parse_constraints(message: str, categories: list[dict] | None = None) -> Con
     categories = categories if categories is not None else store.categories()
     category, ambiguous = parse_category(message, categories)
     by_id = {c["id"]: c["name"] for c in categories}
+
+    # 否定表达先于正向品类落定：用户说「不要冰箱，要空调」时，
+    # parse_category 会同时命中两个品类，必须先剔除被排除的那个。
+    neg = negation.analyze(message, CATEGORY_KEYWORDS)
+    if neg.categories:
+        ambiguous = [cid for cid in ambiguous if cid not in neg.categories]
+        if category in neg.categories:
+            category = None
+        if category is None and len(ambiguous) == 1:
+            category, ambiguous = ambiguous[0], []
+
     budget_min, budget_max, budget_raw = parse_budget(message)
+    scenario = scenarios.detect(message)
     constraints = Constraints(
         message=message,
         category=category,
@@ -363,10 +424,24 @@ def parse_constraints(message: str, categories: list[dict] | None = None) -> Con
         budget_max=budget_max,
         budget_raw=budget_raw,
         slots=parse_slots(message, category),
-        energy_level=next((level for level in ("一级", "二级", "三级")
-                           if f"{level}能效" in message), None),
-        in_stock=any(word in message for word in ("现货", "有货", "现在能买")),
+        # 先取全部「X级能效」，再剔除被否定的等级，最后一条生效。
+        # 这样「不要一级能效，要二级能效」不会被先出现的「一级」带偏。
+        # 否定作用域无法判断时整句放弃，不把「一级」误当成正向需求。
+        energy_level=None if neg.abandoned else next((level for level in reversed(
+            re.findall(r"(一级|二级|三级)\s*能效", message))
+            if level not in neg.energy_levels), None),
+        # 「有货没货都行」虽然含「有货」，语义恰恰是取消现货要求，先排除这类说法。
+        in_stock=(
+            not any(word in message for word in STOCK_CANCEL_WORDS)
+            and any(word in message for word in ("现货", "有货", "现在能买"))
+        ),
         ambiguous_categories=[by_id.get(cid, cid) for cid in ambiguous],
+        excluded_energy_levels=neg.energy_levels,
+        excluded_categories=neg.categories,
+        negation_warning=neg.warning,
+        scenario=scenario["id"] if scenario else None,
+        scenario_name=scenario["name"] if scenario else None,
+        scenario_keywords=scenario.get("matched_keywords", []) if scenario else [],
     )
     return constraints
 
@@ -561,20 +636,27 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
     return {"status": "match", "fact": fact}
 
 
-def _match_energy(detail: dict, level: str | None) -> dict:
+def _match_energy(detail: dict, level: str | None,
+                  excluded: list[str] | None = None) -> dict:
     """核对能效等级，返回 {status: none|match|mismatch|unknown, fact}。
 
         用户没提能效           → none（不产生事实）
+        命中被排除的能效        → mismatch（P4 否定表达）
         参数表没有 energy_level → unknown（保留商品，标注暂未收录）
         参数值与需求一致        → match（生成带出处的 parameter 事实）
         明确不一致              → mismatch（调用方剔除）
+
+    「排除」优先于「正向」：同时说「不要一级，要二级」时，一级商品必须剔除。
     """
+    excluded = excluded or []
+    param = _param(detail, ("energy_level",))
+    value = str((param or {}).get("value") or "")
+    if excluded and meaningful(param) and any(level in value for level in excluded):
+        return {"status": "mismatch", "fact": None}
     if not level:
         return {"status": "none", "fact": None}
-    param = _param(detail, ("energy_level",))
     if not meaningful(param):
         return {"status": "unknown", "fact": None}
-    value = str(param.get("value") or "")
     if level not in value:
         return {"status": "mismatch", "fact": None}
     return {"status": "match", "fact": {
@@ -738,35 +820,54 @@ def _score(candidate: dict, constraints: Constraints) -> float:
     return score
 
 
-def _relaxations(constraints: Constraints, total_in_category: int) -> list[str]:
+def _relaxations(constraints: Constraints, total_in_category: int) -> list[dict]:
     """候选为空时，生成用户可以自己执行的放宽建议。
+
+    返回 ``[{label, value, topic}]``：
+        label  展示文案；
+        value  点击后作为新一轮用户原话发回的文本；空串表示只能手动改；
+        topic  budget / slot / stock / general，便于前端分组。
 
     只针对用户提过的条件给建议（预算、尺寸、容量、匹数、公斤、有货），
     不主动推荐具体型号，也不偷偷降级条件。
-    total_in_category 只用于最后兜底判断：连品类都有货但条件全不满足时，
-    提示「减少一个硬性条件」。
     """
-    tips: list[str] = []
+    tips: list[dict] = []
     if constraints.budget_max is not None:
-        tips.append(f"把预算上限从 ¥{constraints.budget_max:g} 放宽到 "
-                    f"¥{constraints.budget_max * 1.2:,.0f} 左右")
+        target = round(constraints.budget_max * 1.2 / 100) * 100
+        tips.append({
+            "label": f"把预算上限从 ¥{constraints.budget_max:g} 放宽到 ¥{target:g} 左右",
+            "value": f"预算 {target:g} 元",
+            "topic": "budget",
+        })
     for slot in constraints.slots:
         if slot.kind in {"screen_size_in", "monitor_size_in"}:
-            tips.append(f"把尺寸从 {slot.value:g} 英寸改成相邻档位")
+            target = slot.value + (10 if slot.kind == "screen_size_in" else 3)
+            tips.append({"label": f"把尺寸从 {slot.value:g} 英寸放宽到 {target:g} 英寸",
+                         "value": f"{target:g} 英寸", "topic": "slot"})
         elif slot.kind == "volume_l":
-            tips.append("把容量区间放宽 10%–15%")
+            target = round(slot.value * 1.15)
+            tips.append({"label": f"把容量从 {slot.value:g} L 放宽到 {target:g} L 左右",
+                         "value": f"{target:g} 升", "topic": "slot"})
         elif slot.kind == "cooling_w":
-            tips.append("把匹数换成相邻档位")
+            # 制冷量换相邻匹数档位，避免给出 8268W 这种用户不会说的数。
+            options = [2600, 3500, 5100, 7200, 12000]
+            target = next((value for value in options if value > slot.value), options[-1])
+            tips.append({"label": f"把匹数从 {slot.value:g} W 换到约 {target:g} W 的档位",
+                         "value": f"{target:g} 瓦", "topic": "slot"})
         elif slot.kind == "wash_kg":
-            tips.append("把洗涤容量换成相邻档位")
+            target = slot.value + 1
+            tips.append({"label": f"把洗涤容量从 {slot.value:g} kg 放宽到 {target:g} kg",
+                         "value": f"{target:g} 公斤", "topic": "slot"})
     if constraints.in_stock:
-        tips.append("取消「只看有货」")
+        tips.append({"label": "取消「只看有货」，缺货型号也可以先看看",
+                     "value": "有货没货都行", "topic": "stock"})
     if not tips and total_in_category:
-        tips.append("减少一个硬性条件，或换一个品类")
+        tips.append({"label": "减少一个硬性条件，或换一个品类",
+                     "value": "", "topic": "general"})
     return tips
 
 
-def relaxations_for(constraints: Constraints, total_in_category: int) -> list[str]:
+def relaxations_for(constraints: Constraints, total_in_category: int) -> list[dict]:
     """放宽建议对工具层同样公开：候选为空时给调用方可直接展示的建议。"""
     return _relaxations(constraints, total_in_category)
 
@@ -795,19 +896,39 @@ def select_candidates(constraints: Constraints, limit: int = 3) -> dict:
         if detail is None:
             continue
         matched = [_match_slot(slot, detail) for slot in constraints.slots]
-        energy = _match_energy(detail, constraints.energy_level)
+        energy = _match_energy(detail, constraints.energy_level,
+                               constraints.excluded_energy_levels)
         if any(item["status"] == "mismatch" for item in matched) or energy["status"] == "mismatch":
             continue
         if energy["fact"]:
             matched.append(energy)
-        candidates.append(_candidate(detail, matched, constraints.slots,
-                                     energy_unknown=energy["status"] == "unknown"))
+        candidate = _candidate(detail, matched, constraints.slots,
+                               energy_unknown=energy["status"] == "unknown")
+        # 场景只带它真正要比较的参数，避免把整张参数表塞进每个候选。
+        scenario_keys = scenarios.parameter_keys(constraints.scenario,
+                                                  constraints.category)
+        if scenario_keys:
+            candidate["parameters"] = {
+                param["key"]: {"value": param.get("value"),
+                               "source": {"doc_title": param.get("doc_title"),
+                                          "page": param.get("page"),
+                                          "open_url": param.get("open_url")}}
+                for param in (detail.get("product") or {}).get("parameters") or []
+                if param.get("key") in scenario_keys
+            }
+        candidates.append(candidate)
 
     # 排序只影响展示顺序；limit 限制在 1–6，避免一次返回过多卡片。
     candidates.sort(key=lambda item: _score(item, constraints), reverse=True)
+    # 场景加权在同品类内重排；参数缺失的候选保留，不会被场景剔除。
+    scenarios.annotate(candidates, constraints.scenario, constraints.category)
+    # total_matched 是截断前的通过数：用于验收「否定后候选数严格变少」，
+    # 也便于前端说明「共匹配 N 个，展示前 M 个」。
+    total_matched = len(candidates)
     return {
         "candidates": candidates[:max(1, min(limit, 6))],
         "total_in_category": total_in_category,
+        "total_matched": total_matched,
     }
 
 
@@ -903,9 +1024,9 @@ def extract(message: str, extractor: str = "rule") -> tuple[Constraints, dict]:
     return extractor_module.extract_or_fallback(message)
 
 
-def respond(constraints: Constraints, message: str, limit: int = 3,
-            meta: dict | None = None) -> dict:
-    """用已解析好的约束跑完分流，返回统一结构。
+def _respond(constraints: Constraints, message: str, limit: int = 3,
+             meta: dict | None = None) -> dict:
+    """用已解析好的约束跑完分流，返回统一结构（不带 P4 附加提示）。
 
     P3-C 会话层会先把多轮约束合并成同一个 Constraints，再调用这里；
     单轮 ``guide()`` 也走这条路径，保证多轮与单轮的推荐、拒答、
@@ -968,6 +1089,7 @@ def respond(constraints: Constraints, message: str, limit: int = 3,
     selection = select_candidates(constraints, limit)
     candidates = selection["candidates"]
     total_in_category = selection["total_in_category"]
+    total_matched = selection["total_matched"]
     trace = _trace("search_products", {
         "category_id": constraints.category,
         "budget_min": constraints.budget_min,
@@ -977,7 +1099,7 @@ def respond(constraints: Constraints, message: str, limit: int = 3,
         "energy_level": constraints.energy_level,
         "limit": limit,
     }, {"candidates": len(candidates), "total_in_category": total_in_category,
-        "refused": not candidates}, started)
+        "total_matched": total_matched, "refused": not candidates}, started)
 
     # 分流 4：有品类但筛不出候选 → 如实说明数量，并给可执行的放宽建议。
     if not candidates:
@@ -989,6 +1111,7 @@ def respond(constraints: Constraints, message: str, limit: int = 3,
             "refused": True, "reply": reply,
             "next_question": "要放宽哪个条件再试一次？",
             "relaxations": _relaxations(constraints, total_in_category),
+            "matched_total": 0,
             "trace": trace,
             "extractor": meta,
             "notice": store.DEMO_NOTICE,
@@ -1010,7 +1133,36 @@ def respond(constraints: Constraints, message: str, limit: int = 3,
         "reply": reply,
         "next_question": next_question,
         "relaxations": [],
+        "matched_total": total_matched,
         "trace": trace,
         "extractor": meta,
         "notice": store.DEMO_NOTICE,
     }
+
+
+def respond(constraints: Constraints, message: str, limit: int = 3,
+            meta: dict | None = None) -> dict:
+    """在基础分流结果上追加 P4 的提示：场景、否定警告、被忽略的第二意图。
+
+    单独包一层而不是改 ``_respond`` 的每个 return：
+    所有分流路径都会自动获得同样的附加信息，不会漏掉某一条分支。
+    """
+    result = _respond(constraints, message, limit, meta)
+
+    # 场景命中时附上偏好与出处；参数只影响排序，不改变硬筛选。
+    info = scenarios.describe(constraints.scenario, constraints.category)
+    if info is not None:
+        info["matched_keywords"] = list(constraints.scenario_keywords)
+        result["scenario"] = info
+    else:
+        result["scenario"] = None
+
+    extras: list[str] = []
+    if constraints.negation_warning:
+        extras.append(constraints.negation_warning)
+    multi = multi_intent.analyze(message)
+    if multi:
+        extras.append(multi["note"])
+    if extras:
+        result["reply"] = (result.get("reply", "").rstrip() + " " + " ".join(extras)).strip()
+    return result

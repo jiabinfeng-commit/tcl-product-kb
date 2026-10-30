@@ -1,0 +1,47 @@
+# 小户型场景。关注占地尺寸与适用面积，不替用户判断「能不能放下」。
+id: small_apartment
+name: 小户型
+covers: [air_conditioner, refrigerator, washer, tv]
+keywords: [小户型, 小房子, 面积小, 客厅小, 卧室小, 紧凑, 省空间]
+triggers: [小户型, 小房子, 紧凑]
+
+mappings:
+  - category: air_conditioner
+    dimension: 适用面积
+    param_name: applicable_area
+    match: "按小房间面积选"
+    prefer: low
+    evidence:
+      source_doc: "KFR-51L/AD5a+B1(升级款)"
+      page: 32
+      quote: "22-32"
+
+  - category: refrigerator
+    dimension: 外形尺寸
+    param_name: dimensions
+    match: "占地宽度越小越灵活"
+    prefer: low
+    evidence:
+      source_doc: "BCD-188WF2"
+      page: 7
+      quote: "550*550*1603mm"
+
+  - category: washer
+    dimension: 外形尺寸
+    param_name: dimensions
+    match: "机身越窄越容易安置"
+    prefer: low
+    evidence:
+      source_doc: "XQG90-T700BH"
+      page: 22
+      quote: "595*570*850mm"
+
+  - category: tv
+    dimension: 屏幕尺寸
+    param_name: screen_size
+    match: "小客厅不需要过大屏幕"
+    prefer: low
+    evidence:
+      source_doc: "55T7E"
+      page: 23
+      quote: "约139cm"

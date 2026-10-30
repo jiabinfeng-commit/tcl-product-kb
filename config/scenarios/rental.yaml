@@ -1,0 +1,47 @@
+# 租房过渡场景。优先小容量、低门槛机型，不主张「租房就该买便宜的」。
+id: rental
+name: 租房过渡
+covers: [refrigerator, washer, tv, air_conditioner]
+keywords: [租房, 出租, 过渡, 临时, 搬家, 单身公寓, 宿舍]
+triggers: [租房, 过渡, 搬家]
+
+mappings:
+  - category: refrigerator
+    dimension: 总容积
+    param_name: total_volume
+    match: "小容量更适合过渡使用"
+    prefer: low
+    evidence:
+      source_doc: "BCD-188WF2"
+      page: 7
+      quote: "188L"
+
+  - category: washer
+    dimension: 洗涤容量
+    param_name: wash_spin
+    match: "小容量更轻便"
+    prefer: low
+    evidence:
+      source_doc: "XQG90-U5"
+      page: 22
+      quote: "9.0/9.0kg"
+
+  - category: tv
+    dimension: 屏幕尺寸
+    param_name: screen_size
+    match: "小尺寸更容易搬动"
+    prefer: low
+    evidence:
+      source_doc: "55T7E"
+      page: 23
+      quote: "约139cm"
+
+  - category: air_conditioner
+    dimension: 制冷量
+    param_name: cooling_capacity_w
+    match: "按房间面积选，不盲目追大"
+    prefer: low
+    evidence:
+      source_doc: "KFR-51L/AD5a+B1(升级款)"
+      page: 32
+      quote: "5220"
