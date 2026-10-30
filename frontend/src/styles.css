@@ -2272,3 +2272,163 @@ code {
   gap: 10px;
   margin-top: 14px;
 }
+
+/* ------------------------------------------------------------
+ * P7 线下导流：门店匹配、留资表单与只读工作台
+ * ------------------------------------------------------------ */
+
+/* 城市/品类选择行：与筛选栏同构，窄屏自动换行 */
+.store-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px;
+  margin: 18px 0;
+}
+
+.store-picker label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.store-picker select {
+  min-width: 160px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+/* 门店卡片：一列排布，名称与地址在左、电话在右 */
+.store-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.store-card {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--white);
+}
+
+.store-name {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.store-address,
+.store-phone {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* 留资表单与结果卡片共用卡片样式 */
+.lead-form,
+.lead-card {
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--white);
+}
+
+.lead-card {
+  border-color: #bfe3cd;
+  background: #f6fcf8;
+}
+
+.lead-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px 18px;
+  margin: 12px 0;
+}
+
+.lead-fields label,
+.lead-fields div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* 结果卡片里 dt/dd 横排，沿用报修草稿的字段表习惯 */
+.lead-card .lead-fields div {
+  flex-direction: row;
+  gap: 8px;
+}
+
+.lead-card .lead-fields dt {
+  color: var(--muted);
+}
+
+.lead-card .lead-fields dd {
+  margin: 0;
+  color: var(--ink);
+}
+
+.lead-fields input {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.lead-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+/* 工作台表格：窄屏允许横向滚动，不压缩手机号列 */
+.lead-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  background: var(--white);
+}
+
+.lead-table th,
+.lead-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.lead-table th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+/* 来源会话 id 很长，允许截断并用省略号 */
+.cell-session {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 720px) {
+  .lead-table {
+    display: block;
+    overflow-x: auto;
+  }
+}

@@ -87,10 +87,11 @@ class ShopPhase1Checks(unittest.TestCase):
         self.assertTrue(all(mock for _, mock in promos))
         self.assertEqual({kind for kind, _ in promos}, {"discount", "threshold", "coupon"})
 
+        # P7 按 docs/23 §七 把门店扩为 20 家 / 6 城（见 docs/28）。
         stores = db_rows("SELECT name, city, is_mock, categories FROM shop_store")
-        self.assertEqual(len(stores), 12)
+        self.assertEqual(len(stores), 20)
         self.assertTrue(all(mock for _, _, mock, _ in stores))
-        self.assertEqual(len({(name, city) for name, city, _, _ in stores}), 12)
+        self.assertEqual(len({(name, city) for name, city, _, _ in stores}), 20)
         sold_categories = {r[0] for r in db_rows(
             "SELECT DISTINCT category_id FROM shop_sku")}
         for _, _, _, categories in stores:
@@ -106,7 +107,7 @@ class ShopPhase1Checks(unittest.TestCase):
         self.assertEqual(report["promotions"],
                          {"inserted": 0, "updated": 0, "unchanged": 18, "protected": 0})
         self.assertEqual(report["stores"],
-                         {"inserted": 0, "updated": 0, "unchanged": 12, "protected": 0})
+                         {"inserted": 0, "updated": 0, "unchanged": 20, "protected": 0})
 
     # ---------- ④ 只读 API ----------
     @classmethod
@@ -225,7 +226,7 @@ class ShopPhase1Checks(unittest.TestCase):
         stats = client.get("/api/shop/stats").json()
         self.assertEqual((stats["skus"], stats["on_sale_skus"], stats["mock_skus"]),
                          (56, 56, 56))
-        self.assertEqual((stats["promotions"], stats["stores"]), (18, 12))
+        self.assertEqual((stats["promotions"], stats["stores"]), (18, 20))
 
 
 if __name__ == "__main__":

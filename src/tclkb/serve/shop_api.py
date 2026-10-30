@@ -17,7 +17,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..shop import (aftersales, guide, identity, knowledge, order_write,
+from ..shop import (aftersales, guide, identity, knowledge, leads, order_write,
                     routing, session, store, toolkit)
 
 router = APIRouter(prefix="/api/shop", tags=["shop"])
@@ -426,6 +426,63 @@ def service_order_api(body: ServiceOrderIn,
         raise HTTPException(400, str(exc)) from exc
     except aftersales.TicketStateError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+# ------------------------------------------------------------
+# P7 线下导流（门店匹配 / 到店留资 / 只读工作台）
+# ------------------------------------------------------------
+
+class LeadIn(BaseModel):
+    """留资入参。
+
+    city            城市，必须是有门店的城市（后端校验）；
+    phone           可选，空串时按固定规则生成可复现的 mock 号码；
+    category_id     可选，意向品类；
+    source_session  可选，来源会话 id（导购/售后），用于回溯「从哪句话来的」；
+    name            可选，空串时回落为「演示访客」。
+    """
+
+    city: str = Field(..., min_length=1, max_length=20)
+    phone: str = Field("", max_length=20)
+    category_id: str = Field("", max_length=60)
+    source_session: str = Field("", max_length=80)
+    name: str = Field("", max_length=40)
+
+
+@router.get("/stores")
+def stores_api(city: str = Query("", max_length=20),
+               category_id: str = Query("", max_length=60),
+               limit: int = Query(5, ge=1, le=20)) -> dict:
+    """按城市匹配门店（不做定位），同时返回可选城市列表。
+
+    city 为空时只返回城市列表与空门店数组，前端先让用户选城市。
+    """
+    city = city.strip()
+    matched = leads.match_stores(city, category_id, limit=limit) if city else []
+    return {"city": city, "cities": leads.cities(), "stores": matched,
+            "notice": store.DEMO_NOTICE}
+
+
+@router.post("/leads", status_code=201)
+def create_lead_api(body: LeadIn,
+                    x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """写一张演示留资单；城市/手机号/品类校验失败返回 400。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    try:
+        return leads.create_lead(user_id, body.city, phone=body.phone,
+                                 category_id=body.category_id,
+                                 source_session=body.source_session,
+                                 name=body.name)
+    except leads.LeadError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/admin/leads")
+def admin_leads_api(city: str = Query("", max_length=20),
+                    limit: int = Query(50, ge=1, le=200),
+                    offset: int = Query(0, ge=0, le=1000000)) -> dict:
+    """只读留资工作台：手机号脱敏，不做鉴权（演示用）。"""
+    return leads.list_leads(city=city.strip(), limit=limit, offset=offset)
 
 
 @router.post("/compare")

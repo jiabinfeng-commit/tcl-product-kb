@@ -143,6 +143,26 @@ export const shopApi = {
    */
   createServiceOrder: (sessionId) =>
     post('/service-orders', { session_id: sessionId, confirmed: true }),
+
+  // ---- P7 线下导流 ----
+  /** 按城市匹配门店；city 为空时只返回可选城市列表 */
+  stores: (city, categoryId = '', limit = 5) =>
+    get('/stores', { city, category_id: categoryId, limit }),
+  /**
+   * 提交到店留资。手机号可留空（后端按固定规则生成可复现的 mock 号码）；
+   * 城市不在门店覆盖范围、手机号格式错误时返回 400。
+   */
+  createLead: ({ city, phone = '', categoryId = '', sourceSession = '', name = '' }) =>
+    post('/leads', {
+      city,
+      phone,
+      category_id: categoryId,
+      source_session: sourceSession,
+      name,
+    }),
+  /** 只读留资工作台：手机号已脱敏 */
+  adminLeads: (city = '', limit = 50, offset = 0) =>
+    get('/admin/leads', { city, limit, offset }),
 }
 
 // 人民币价格格式化：整数元、千分位，例如 ¥4,999

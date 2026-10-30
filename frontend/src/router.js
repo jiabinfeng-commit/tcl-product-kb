@@ -6,6 +6,8 @@ import CartPage from './pages/CartPage.vue'
 import OrdersPage from './pages/OrdersPage.vue'
 import GuidePage from './pages/GuidePage.vue'
 import AftersalesPage from './pages/AftersalesPage.vue'
+import StoresPage from './pages/StoresPage.vue'
+import AdminLeadsPage from './pages/AdminLeadsPage.vue'
 import NotFoundPage from './pages/NotFoundPage.vue'
 
 // 路由表。
@@ -17,6 +19,8 @@ const router = createRouter({
     { path: '/', name: 'home', component: HomePage },                       // 首页
     { path: '/guide', name: 'guide', component: GuidePage },                 // 导购 Agent
     { path: '/aftersales', name: 'aftersales', component: AftersalesPage },  // 售后 Agent（P6）
+    { path: '/stores', name: 'stores', component: StoresPage },              // 门店与留资（P7）
+    { path: '/admin/leads', name: 'admin-leads', component: AdminLeadsPage }, // 留资工作台（只读）
     { path: '/category/:id?', name: 'category', component: CategoryPage },   // 列表，id 可省略
     { path: '/product/:id', name: 'product', component: ProductPage, props: true }, // 详情，id 作为 prop
     { path: '/cart', name: 'cart', component: CartPage },                    // 购物车（服务端）

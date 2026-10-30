@@ -56,6 +56,7 @@ watch(
         <RouterLink to="/" class="nav-link" exact-active-class="is-active">首页</RouterLink>
         <RouterLink to="/guide" class="nav-link" active-class="is-active">导购</RouterLink>
         <RouterLink to="/aftersales" class="nav-link" active-class="is-active">售后</RouterLink>
+        <RouterLink to="/stores" class="nav-link" active-class="is-active">门店</RouterLink>
         <RouterLink to="/category" class="nav-link" active-class="is-active">全部商品</RouterLink>
         <RouterLink to="/cart" class="nav-link" active-class="is-active">
           购物车
@@ -93,6 +94,8 @@ watch(
         <RouterLink to="/category">全部商品</RouterLink>
         <RouterLink to="/cart">购物车</RouterLink>
         <RouterLink to="/orders">订单</RouterLink>
+        <RouterLink to="/stores">门店与留资</RouterLink>
+        <RouterLink to="/admin/leads">留资工作台</RouterLink>
         <a :href="knowledgeBaseUrl">产品知识库</a>
       </nav>
     </div>
