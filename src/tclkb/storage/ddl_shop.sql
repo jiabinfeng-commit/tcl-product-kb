@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS shop_inventory (
     sku_id      BIGINT NOT NULL REFERENCES shop_sku(id) ON DELETE CASCADE,
     region      TEXT NOT NULL DEFAULT '全国',
     quantity    INTEGER NOT NULL CHECK (quantity >= 0),
+    -- P5：下单即预留，支付时才把预留转成实扣；可用库存 = quantity - reserved。
+    reserved    INTEGER NOT NULL DEFAULT 0 CHECK (reserved >= 0),
     is_mock     BOOLEAN NOT NULL DEFAULT TRUE,
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (sku_id, region)
@@ -109,12 +111,14 @@ CREATE TABLE IF NOT EXISTS shop_order (
     order_no     TEXT NOT NULL UNIQUE,
     user_id      TEXT NOT NULL,
     status       TEXT NOT NULL DEFAULT 'created'
-                 CHECK (status IN ('created','paid','shipped','completed','cancelled')),
+                 CHECK (status IN ('created','paid','shipped','completed','cancelled','expired')),
     total_amount NUMERIC(10,2) NOT NULL CHECK (total_amount >= 0),
     address      JSONB NOT NULL DEFAULT '{}'::jsonb,
     is_mock      BOOLEAN NOT NULL DEFAULT TRUE,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-    paid_at      TIMESTAMPTZ
+    paid_at      TIMESTAMPTZ,
+    -- P5：created 订单的超时时间；过期由惰性清理改成 expired 并释放预留。
+    expire_at    TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_shop_order_user ON shop_order(user_id, created_at DESC);
@@ -267,7 +271,8 @@ COMMENT ON TABLE shop_inventory IS '库存表：按 SKU + 区域记录可售数�
 COMMENT ON COLUMN shop_inventory.id IS '自增主键';
 COMMENT ON COLUMN shop_inventory.sku_id IS '所属 SKU，外键指向 shop_sku.id';
 COMMENT ON COLUMN shop_inventory.region IS '仓库/区域名称，默认「全国」';
-COMMENT ON COLUMN shop_inventory.quantity IS '该区域可售数量，不能为负';
+COMMENT ON COLUMN shop_inventory.quantity IS '该区域实际库存数量，不能为负';
+COMMENT ON COLUMN shop_inventory.reserved IS '已下单未支付的预留数量；可用库存 = quantity - reserved';
 COMMENT ON COLUMN shop_inventory.is_mock IS '是否模拟数据';
 COMMENT ON COLUMN shop_inventory.updated_at IS '库存最近更新时间';
 
@@ -306,7 +311,8 @@ COMMENT ON TABLE shop_order IS '订单主表：金额与地址为下单时快照
 COMMENT ON COLUMN shop_order.id IS '自增主键';
 COMMENT ON COLUMN shop_order.order_no IS '对外订单号，唯一';
 COMMENT ON COLUMN shop_order.user_id IS '下单用户标识（mock）';
-COMMENT ON COLUMN shop_order.status IS '订单状态：created / paid / shipped / completed / cancelled';
+COMMENT ON COLUMN shop_order.status IS '订单状态：created / paid / shipped / completed / cancelled / expired';
+COMMENT ON COLUMN shop_order.expire_at IS 'created 订单的超时时间；超时后变为 expired 并释放预留库存';
 COMMENT ON COLUMN shop_order.total_amount IS '订单总金额（元）';
 COMMENT ON COLUMN shop_order.address IS '收货地址快照（JSONB）';
 COMMENT ON COLUMN shop_order.is_mock IS '是否模拟数据';

@@ -114,6 +114,13 @@ def create_app() -> FastAPI:
         except Exception as e:  # noqa: BLE001
             print(f"[warn] 会话清理失败：{e}")
         start_scheduler()
+        # P5 订单同样惰性清理：启动时先处理服务停机期间到期的订单。
+        # 迁移尚未执行时这里会报列不存在，只告警不阻塞启动。
+        from ..shop import order_write
+        try:
+            order_write.expire_orders()
+        except Exception as e:  # noqa: BLE001
+            print(f"[warn] 超时订单清理失败（是否已跑 migrate_p5.py？）：{e}")
 
     @app.on_event("shutdown")
     def _stop_imports() -> None:

@@ -1,8 +1,8 @@
-"""商城只读 API（P1）。
+"""商城 API：P1–P4 只读接口 + P5 交易写接口。
 
-挂载点：``/api/shop/*``。本阶段只读：商品列表、分类、商品详情（含价格/
-库存/促销/知识参数）。购物车与订单写入在 P5 接入，届时另开写接口，
-不把写操作混进只读路由。
+挂载点：``/api/shop/*``。只读接口（商品、分类、详情、导购、会话）与
+交易写接口（购物车、订单）共用同一个 router，但写操作全部委托给
+``shop/order_write.py``，不进入 ``toolkit``——工具层的只读断言因此保持不变。
 
 所有商业值都带 ``is_mock``，响应顶层附 ``notice``，前端必须展示「演示数据」。
 """
@@ -17,7 +17,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..shop import guide, identity, knowledge, session, store, toolkit
+from ..shop import guide, identity, knowledge, order_write, session, store, toolkit
 
 router = APIRouter(prefix="/api/shop", tags=["shop"])
 
@@ -108,6 +108,30 @@ class CompareIn(BaseModel):
     product_ids: list[int] = Field(..., min_length=2, max_length=4)
 
 
+class CartItemIn(BaseModel):
+    """加购入参：SKU 与数量（1–99，与购物车单行上限一致）。"""
+
+    sku_id: int = Field(..., ge=1)
+    quantity: int = Field(1, ge=1, le=99)
+
+
+class CartQuantityIn(BaseModel):
+    """改数量入参：0 表示删除；上限 99 防止误输入形成巨额订单。"""
+
+    quantity: int = Field(..., ge=0, le=99)
+
+
+class OrderIn(BaseModel):
+    """下单入参：购物车令牌可放请求体，也可放 X-Cart-Token 请求头。
+
+    address 为空时由后端回落到 crm_profile 里的演示地址；
+    游客没有档案时地址为空对象，仍可下单（演示环境不校验地址完整性）。
+    """
+
+    cart_token: str | None = Field(None, max_length=80)
+    address: dict | None = None
+
+
 @router.post("/guide")
 def guide_api(body: GuideIn) -> dict:
     """自然语言导购：解析需求 → 选候选 → 装配证据 → 生成带出处的回复。
@@ -195,6 +219,128 @@ def me_api(x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
             "users": [{key: user[key] for key in ("id", "name", "note")}
                       for user in identity.DEMO_USERS],
             "notice": store.DEMO_NOTICE}
+
+
+# ------------------------------------------------------------
+# P5 交易写接口（购物车 / 订单）
+# ------------------------------------------------------------
+
+def _raise_write_error(exc: Exception) -> None:
+    """把 order_write 的领域异常翻译成 HTTP：找不到 404，其余用异常自带状态码。"""
+    if isinstance(exc, LookupError):
+        raise HTTPException(404, str(exc)) from exc
+    status = getattr(exc, "status", 400)
+    raise HTTPException(status, str(exc)) from exc
+
+
+@router.get("/cart")
+def cart_api(x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+             x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
+    """读取当前身份的购物车；没有令牌返回空车，不创建数据库行。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    return order_write.get_cart(user_id, x_cart_token)
+
+
+@router.post("/cart/items", status_code=201)
+def cart_add_api(body: CartItemIn,
+                 x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+                 x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
+    """加入购物车；首次调用会创建匿名购物车并在响应里返回 cart_token。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    try:
+        return order_write.add_item(user_id, x_cart_token, body.sku_id, body.quantity)
+    except (order_write.OrderError, LookupError) as exc:
+        _raise_write_error(exc)
+
+
+@router.patch("/cart/items/{item_id}")
+def cart_update_api(item_id: int, body: CartQuantityIn,
+                    x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+                    x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
+    """修改条目数量；quantity=0 等价删除。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    try:
+        return order_write.update_item(user_id, x_cart_token, item_id, body.quantity)
+    except (order_write.OrderError, LookupError) as exc:
+        _raise_write_error(exc)
+
+
+@router.delete("/cart/items/{item_id}")
+def cart_remove_api(item_id: int,
+                    x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+                    x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
+    """删除条目；已不存在时按幂等返回当前购物车。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    try:
+        return order_write.remove_item(user_id, x_cart_token, item_id)
+    except (order_write.OrderError, LookupError) as exc:
+        _raise_write_error(exc)
+
+
+@router.delete("/cart")
+def cart_clear_api(x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+                   x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
+    """清空购物车条目，保留令牌本身。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    return order_write.clear_items(user_id, x_cart_token)
+
+
+@router.post("/orders", status_code=201)
+def order_create_api(body: OrderIn,
+                     x_demo_user: str | None = Header(None, alias="X-Demo-User"),
+                     x_cart_token: str | None = Header(None, alias="X-Cart-Token")) -> dict:
+    """从购物车下单：预留库存、写订单快照、清空购物车。
+
+    幂等键为 (身份, 购物车令牌, 地址哈希)，5 分钟内连点只产生一笔订单。
+    """
+    user_id = identity.resolve_user_id(x_demo_user)
+    token = body.cart_token or x_cart_token
+    try:
+        return order_write.create_order(user_id, token, body.address)
+    except (order_write.OrderError, LookupError) as exc:
+        _raise_write_error(exc)
+
+
+@router.get("/orders")
+def orders_api(limit: int = Query(20, ge=1, le=50),
+               offset: int = Query(0, ge=0),
+               x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """当前身份订单列表；超时订单在读取前先惰性清理。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    return order_write.list_orders(user_id, limit=limit, offset=offset)
+
+
+@router.get("/orders/{order_id}")
+def order_detail_api(order_id: int,
+                     x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """订单详情；不属于当前身份返回 404，不泄露存在性。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    found = order_write.get_order(user_id, order_id)
+    if found is None:
+        raise HTTPException(404, "订单不存在")
+    return found
+
+
+@router.post("/orders/{order_id}/pay")
+def order_pay_api(order_id: int,
+                  x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """mock 支付：created → paid，预留转实扣。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    try:
+        return order_write.pay_order(user_id, order_id)
+    except (order_write.OrderError, LookupError) as exc:
+        _raise_write_error(exc)
+
+
+@router.post("/orders/{order_id}/cancel")
+def order_cancel_api(order_id: int,
+                     x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """取消未支付订单并释放预留；已支付订单不支持取消（演示无退款）。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    try:
+        return order_write.cancel_order(user_id, order_id)
+    except (order_write.OrderError, LookupError) as exc:
+        _raise_write_error(exc)
 
 
 @router.post("/compare")

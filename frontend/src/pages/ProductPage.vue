@@ -17,6 +17,8 @@ const loading = ref(true)
 const error = ref('')      // 加载失败提示（404 会特判文案）
 const quantity = ref(1)    // 购买数量
 const added = ref(false)   // 「已加入购物车」反馈
+const adding = ref(false)  // 加购请求进行中：禁用按钮，防止连点重复加
+const addError = ref('')   // 加购失败文案（如 409 库存不足）
 const imageOk = ref(true)  // 商品图加载失败时回退占位图
 let timer = null           // 反馈复位定时器
 
@@ -46,15 +48,27 @@ async function load() {
   }
 }
 
-/** 加入购物车：缺货不可加；成功后按钮显示 1.8 秒「已加入购物车」。 */
-function add() {
-  if (!sku.value || !sku.value.stock.in_stock) return
-  addToCart(sku.value, quantity.value)
-  added.value = true
-  window.clearTimeout(timer)
-  timer = window.setTimeout(() => {
-    added.value = false
-  }, 1800)
+/**
+ * 加入购物车：缺货不可加；请求期间禁用按钮防止连点。
+ * 成功后按钮显示 1.8 秒「已加入购物车」；失败（常见是 409 库存不足）
+ * 把后端文案放在按钮下方，不静默吞掉。
+ */
+async function add() {
+  if (!sku.value || !sku.value.stock.in_stock || adding.value) return
+  adding.value = true
+  addError.value = ''
+  try {
+    await addToCart(sku.value, quantity.value)
+    added.value = true
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => {
+      added.value = false
+    }, 1800)
+  } catch (err) {
+    addError.value = err.message
+  } finally {
+    adding.value = false
+  }
 }
 
 // 路由参数变化（点进另一个商品）时重新加载；immediate 让首次进入也执行
@@ -129,22 +143,23 @@ watch(() => props.id, load, { immediate: true })
               <button
                 type="button"
                 class="btn btn-wide"
-                :disabled="!sku.stock.in_stock"
+                :disabled="!sku.stock.in_stock || adding"
                 @click="add"
               >
-                {{ added ? '已加入购物车' : '加入购物车' }}
+                {{ adding ? '正在加入…' : added ? '已加入购物车' : '加入购物车' }}
               </button>
             </div>
             <p class="card-note" aria-live="polite">
-              <span v-if="added">已加入购物车，可继续浏览或前往购物车。</span>
-              <span v-else>价格、库存与促销为演示数据，加入购物车仅保存在本机。</span>
+              <span v-if="addError" class="form-error">{{ addError }}</span>
+              <span v-else-if="added">已加入购物车，可继续浏览或前往购物车。</span>
+              <span v-else>价格、库存与促销为演示数据，购物车保存在服务端（演示）。</span>
             </p>
           </div>
 
           <ul class="assurance-list">
             <li>参数来自产品资料，逐条可溯源</li>
             <li>未收录的参数标注「暂未收录」，不推测</li>
-            <li>下单与支付将在后续版本接入</li>
+            <li>下单预留库存，mock 支付才实扣（演示交易）</li>
           </ul>
         </div>
       </div>

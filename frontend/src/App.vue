@@ -1,7 +1,7 @@
 <script setup>
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
-import { cartCount, clearCart, clearOrders } from './demoStore'
+import { cartCount, refreshCart, refreshOrders, resetShopData } from './demoStore'
 import { currentUserId, demoUsers, setCurrentUser } from './identity'
 import { knowledgeBaseUrl } from './api'
 
@@ -10,14 +10,21 @@ const main = ref(null)
 
 /**
  * 切换演示身份（P4 mock 登录）。
- * 购物车与订单是身份私有数据，切换时必须先清掉本地副本，
- * 否则游客会看到上一个身份的购物车；导购会话由 GuidePage 监听事件后重建。
+ * 购物车与订单是身份私有数据：先清掉页面上的旧副本，再切换身份、
+ * 按新身份重新拉取（各身份有自己的购物车令牌）。
+ * 导购会话由 GuidePage 监听事件后重建。
+ * 拉取失败只体现在页面错误提示里，不阻断切换。
  */
-function switchUser(event) {
-  clearCart()
-  clearOrders()
+async function switchUser(event) {
+  resetShopData()
   setCurrentUser(event.target.value)
+  await Promise.allSettled([refreshCart(), refreshOrders()])
 }
+
+// 首屏也拉一次：刷新页面后直接显示服务端购物车与订单，而不是空列表。
+onMounted(() => {
+  Promise.allSettled([refreshCart(), refreshOrders()])
+})
 
 // 路由切换后把焦点移回主区域，读屏用户不会停留在旧页面内容上。
 // preventScroll 避免焦点移动打断浏览器的滚动恢复。

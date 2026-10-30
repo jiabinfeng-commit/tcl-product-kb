@@ -20,6 +20,9 @@ const sessionId = ref('')         // 后端会话 id
 const chatLog = ref(null)         // 对话容器，用于自动滚到底部
 const extractorMode = ref('rule') // 'rule' 规则抽取 / 'llm' 模型抽取（失败回退规则）
 const addedId = ref(null)         // 刚加入购物车的 sku_id，用于按钮短暂反馈
+const pendingSku = ref(null)      // 加购请求进行中的 sku_id：禁用按钮防连点
+const addError = ref('')          // 加购失败文案（如 409 库存不足）
+const failedSku = ref(null)       // 加购失败的 sku_id：只在该卡片下方显示错误，不刷满整页
 let addedTimer = null             // 反馈文案的定时器，重复点击时先清掉
 
 // 空态示例：覆盖四个品类+典型约束，点击即发送
@@ -241,15 +244,28 @@ function traceResult(entry) {
   return '—'
 }
 
-/** 加入购物车：缺货不可加；成功后在按钮上显示 1.8 秒「已加入」。 */
-function add(candidate) {
-  if (!candidate.stock.in_stock) return
-  addToCart(candidate, 1)
-  addedId.value = candidate.sku_id
-  window.clearTimeout(addedTimer)
-  addedTimer = window.setTimeout(() => {
-    addedId.value = null
-  }, 1800)
+/**
+ * 加入购物车：缺货不可加；请求期间记录 pendingSku 禁用该卡片按钮。
+ * 成功后在按钮上显示 1.8 秒「已加入」；失败把后端文案放到卡片下方。
+ */
+async function add(candidate) {
+  if (!candidate.stock.in_stock || pendingSku.value) return
+  pendingSku.value = candidate.sku_id
+  addError.value = ''
+  failedSku.value = null
+  try {
+    await addToCart(candidate, 1)
+    addedId.value = candidate.sku_id
+    window.clearTimeout(addedTimer)
+    addedTimer = window.setTimeout(() => {
+      addedId.value = null
+    }, 1800)
+  } catch (err) {
+    addError.value = err.message
+    failedSku.value = candidate.sku_id
+  } finally {
+    pendingSku.value = null
+  }
 }
 </script>
 
@@ -494,12 +510,15 @@ function add(candidate) {
               <button
                 type="button"
                 class="btn btn-small"
-                :disabled="!candidate.stock.in_stock"
+                :disabled="!candidate.stock.in_stock || pendingSku === candidate.sku_id"
                 @click="add(candidate)"
               >
-                {{ addedId === candidate.sku_id ? '已加入' : '加入购物车' }}
+                {{ pendingSku === candidate.sku_id ? '加入中…' : addedId === candidate.sku_id ? '已加入' : '加入购物车' }}
               </button>
             </div>
+            <p v-if="addError && failedSku === candidate.sku_id" class="form-error" aria-live="polite">
+              {{ addError }}
+            </p>
           </div>
         </article>
       </section>

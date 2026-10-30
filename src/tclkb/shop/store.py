@@ -64,17 +64,20 @@ def apply_ddl(verbose: bool = True) -> list[str]:
 #   s.*            SKU 基本信息与价格
 #   p.model*       型号（原样 + 归一化，搜索用）
 #   c.display_name 品类中文名
-#   inv.quantity   所有仓库库存之和；没有库存记录时按 0
+#   inv.quantity   所有仓库实际库存之和；没有库存记录时按 0
+#   inv.reserved   已下单未支付的预留量；可用库存 = quantity - reserved
 _LIST_SELECT = """
     SELECT s.id, s.product_id, s.sku_code, s.title, s.category_id, c.display_name,
            p.model, p.model_normalized, s.sale_price, s.list_price, s.currency,
            s.price_source, s.is_mock, s.image_url,
-           COALESCE(inv.quantity, 0), COALESCE(inv.is_mock, TRUE)
+           COALESCE(inv.quantity, 0), COALESCE(inv.reserved, 0),
+           COALESCE(inv.is_mock, TRUE)
       FROM shop_sku s
       JOIN products p ON p.id = s.product_id
       JOIN categories c ON c.id = s.category_id
       LEFT JOIN (
-          SELECT sku_id, SUM(quantity) AS quantity, BOOL_OR(is_mock) AS is_mock
+          SELECT sku_id, SUM(quantity) AS quantity, SUM(reserved) AS reserved,
+                 BOOL_OR(is_mock) AS is_mock
             FROM shop_inventory GROUP BY sku_id
       ) inv ON inv.sku_id = s.id
 """
@@ -87,14 +90,16 @@ def _sku_dict(row) -> dict:
         sku_id / product_id / sku_code / title / model / model_normalized
         category_id / category_name / image_url
         price   {sale, list, currency, source, is_mock}
-        stock   {available, in_stock, region, is_mock}
+        stock   {quantity, reserved, available, in_stock, region, is_mock}
         detail_url  详情 API 路径
 
-    注意：available 是各仓库存之和；region 固定「全国」，因为列表页不做分仓展示。
+    注意：available = quantity - reserved（P5 预留制），
+    region 固定「全国」，因为列表页不做分仓展示。
     """
     (sku_id, product_id, sku_code, title, category_id, category_name,
      model, normalized, sale_price, list_price, currency, price_source,
-     price_is_mock, image_url, available, stock_is_mock) = row
+     price_is_mock, image_url, quantity, reserved, stock_is_mock) = row
+    available = max(0, int(quantity) - int(reserved))
     return {
         "sku_id": sku_id,
         "product_id": product_id,
@@ -113,8 +118,10 @@ def _sku_dict(row) -> dict:
             "is_mock": bool(price_is_mock),
         },
         "stock": {
-            "available": int(available),
-            "in_stock": int(available) > 0,
+            "quantity": int(quantity),
+            "reserved": int(reserved),
+            "available": available,
+            "in_stock": available > 0,
             "region": "全国",
             "is_mock": bool(stock_is_mock),
         },
@@ -151,10 +158,11 @@ def _filters(category: str, q: str, min_price: float | None, max_price: float | 
     if max_price is not None:
         clauses.append("s.sale_price <= %s")
         args.append(max_price)
+    # 可用库存口径统一为 quantity - reserved：被未支付订单预留的货不算「有货」。
     if in_stock is True:
-        clauses.append("COALESCE(inv.quantity, 0) > 0")
+        clauses.append("COALESCE(inv.quantity, 0) - COALESCE(inv.reserved, 0) > 0")
     elif in_stock is False:
-        clauses.append("COALESCE(inv.quantity, 0) = 0")
+        clauses.append("COALESCE(inv.quantity, 0) - COALESCE(inv.reserved, 0) <= 0")
     return clauses, args
 
 
@@ -230,11 +238,14 @@ def product_detail(product_id: int) -> dict | None:
             return None
         sku = _sku_dict(row)
         cur.execute("""
-            SELECT region, quantity, is_mock
+            SELECT region, quantity, reserved, is_mock
               FROM shop_inventory WHERE sku_id = %s ORDER BY region
         """, (sku["sku_id"],))
-        inventory = [{"region": region, "quantity": int(qty), "is_mock": bool(mock)}
-                     for region, qty, mock in cur.fetchall()]
+        inventory = [{"region": region, "quantity": int(qty),
+                      "reserved": int(reserved),
+                      "available": max(0, int(qty) - int(reserved)),
+                      "is_mock": bool(mock)}
+                     for region, qty, reserved, mock in cur.fetchall()]
         cur.execute("""
             SELECT code, title, kind, threshold, amount, starts_at, ends_at, is_mock
               FROM shop_promotion
@@ -261,6 +272,36 @@ def product_detail(product_id: int) -> dict | None:
         "promotions": promotions,
         "notice": DEMO_NOTICE,
     }
+
+
+def available_stock(sku_id: int, cur=None) -> int:
+    """返回 SKU 的可用库存，口径固定为 ``quantity - reserved``。
+
+    P5 的唯一库存口径：列表、详情、购物车、下单预检查都调这里，
+    不允许各处自己写 SQL——两处算法漂移就会变成超卖或误判缺货。
+    """
+    sql = """
+        SELECT COALESCE(SUM(quantity - reserved), 0)
+          FROM shop_inventory WHERE sku_id = %s
+    """
+    if cur is not None:
+        cur.execute(sql, (sku_id,))
+        return max(0, int(cur.fetchone()[0]))
+    with pg.connect() as conn, conn.cursor() as own:
+        own.execute(sql, (sku_id,))
+        return max(0, int(own.fetchone()[0]))
+
+
+def sku_snapshot(sku_id: int) -> dict | None:
+    """读取单个在售 SKU 的展示快照；不存在或已下架返回 None。
+
+    下单时用它把标题与价格写成订单快照，避免后续改价影响历史订单。
+    """
+    with pg.connect() as conn, conn.cursor() as cur:
+        cur.execute(f"{_LIST_SELECT} WHERE s.id = %s AND s.status = 'on_sale'",
+                    (sku_id,))
+        row = cur.fetchone()
+    return _sku_dict(row) if row else None
 
 
 def stats() -> dict:
