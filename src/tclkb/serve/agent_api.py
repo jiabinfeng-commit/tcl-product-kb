@@ -1,0 +1,96 @@
+"""Agent HTTP 接口：建会话、读会话、发消息（SSE）。
+
+挂载点 ``/api/shop/agent/*``，与旧的 ``/api/shop/guide``、``/api/shop/aftersales``
+并存：M2 完成前旧接口保持可用，作为对照基线（docs/31 §15）。
+
+三个接口：
+    POST /sessions              新建会话
+    GET  /sessions/{id}         读投影（刷新页面恢复对话）
+    POST /sessions/{id}/messages 发消息，返回 text/event-stream
+
+SSE 的两个细节：
+    · 响应头带 ``X-Accel-Buffering: no``，防止反向代理攒包；
+    · 每个事件之间由运行时控制节奏，这里不额外 sleep，避免拖慢首字。
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from ..agent import events as agent_events
+from ..agent.runtime import get_runtime
+from .shop_api import current_user_id
+
+router = APIRouter(prefix="/api/shop/agent", tags=["agent"])
+
+
+class AgentMessageIn(BaseModel):
+    """发消息入参。
+
+    message  用户原话，1–500 字；空白由运行时再校验一次（与前端保持一致）。
+    """
+
+    message: str = Field(..., min_length=1, max_length=500)
+
+
+def _runtime():
+    """取运行时单例；构造失败转成 503，而不是 500 暴露堆栈。"""
+    from ..agent.runtime import AgentRuntime
+
+    try:
+        runtime = get_runtime()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"智能客服暂不可用：{type(exc).__name__}") from exc
+    if isinstance(runtime, AgentRuntime) and not runtime.config.enabled:
+        raise HTTPException(503, "智能客服已关闭")
+    return runtime
+
+
+@router.post("/sessions", status_code=201)
+def create_agent_session(user_id: str = Depends(current_user_id)) -> dict:
+    """新建会话：返回 session_id、thread_id、欢迎语。
+
+    欢迎语是固定模板，不含商品事实，所以不需要出处。
+    """
+    return _runtime().create_session(user_id)
+
+
+@router.get("/sessions/{session_id}")
+def read_agent_session(session_id: str,
+                       user_id: str = Depends(current_user_id)) -> dict:
+    """读取会话投影（消息 + 依据）；不属于当前身份一律 404，不泄露存在性。"""
+    found = _runtime().get_session(session_id, user_id)
+    if found is None:
+        raise HTTPException(404, "未找到这个会话")
+    return found
+
+
+@router.post("/sessions/{session_id}/messages")
+async def send_agent_message(session_id: str, body: AgentMessageIn,
+                             user_id: str = Depends(current_user_id)) -> StreamingResponse:
+    """推进一轮对话，以 SSE 返回。
+
+    先返回一个 ``ping``：代理与浏览器都需要尽快看到第一个字节，
+    否则会被判定为「连接没建立」而重试。
+    """
+    runtime = _runtime()
+    # 先确认会话归属：不存在直接 404，不进入流式响应（否则前端拿到 200 + error 事件）
+    if runtime.get_session(session_id, user_id) is None:
+        raise HTTPException(404, "未找到这个会话")
+
+    async def stream():
+        """把运行时事件编码成 SSE 文本。"""
+        counter = 0
+        counter += 1
+        yield agent_events.encode(agent_events.PING, {}, counter)
+        async for event_name, payload in runtime.astream_turn(session_id, body.message, user_id):
+            counter += 1
+            yield agent_events.encode(event_name, payload, counter)
+
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache",
+        "Connection": "keep-alive",
+        "X-Accel-Buffering": "no",
+    })

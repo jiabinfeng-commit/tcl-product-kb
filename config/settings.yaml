@@ -63,7 +63,7 @@ agent:
   enabled: true
   max_steps: 6              # 单轮最多执行几次工具；用尽后强制进入作答
   turn_timeout: 20          # 单轮超时（秒），超时降级到确定性管线
-  recursion_limit: 12       # 图级递归上限，防止条件边成环
+  recursion_limit: 20       # 图级递归上限；公式 2*max_steps+6，留 2 步重写余量
   max_messages: 12          # 上下文超过 12 条就把更早的压成 summary
   # 空串表示沿用 models.generator；决策/表达分模型时只改这里，代码不动
   model_decision: ""

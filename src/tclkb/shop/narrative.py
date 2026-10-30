@@ -224,6 +224,16 @@ def _valid_guide_reply(reply: str, evidence: dict) -> bool:
     return True
 
 
+def validate_reply(text: str, evidence: dict) -> bool:
+    """公开的证据闭包校验入口（P10 的 verify 节点复用它）。
+
+    为什么只暴露这一个函数：Agent 需要「同一套规则」判断模型改写是否越界，
+    但不该知道内部拆分了多少个私有校验器。证据结构可以整体传进来，
+    校验器只认其中的 model/display_model/title/doc_title/page/数值字段。
+    """
+    return _valid_guide_reply(text, evidence)
+
+
 def compose_guide_reply(*, message: str, result: dict, scenario: dict | None,
                         extras: list[str]) -> str | None:
     """把导购的结构化结果改写成自然中文；失败返回 None。

@@ -49,9 +49,11 @@ def create_app() -> FastAPI:
     from .embedding import router as embedding_router, get_model_store
     from .shop_api import router as shop_router
     from .shop_store_api import router as shop_store_router
+    from .agent_api import router as agent_router
     app.include_router(embedding_router)
     app.include_router(shop_router)
     app.include_router(shop_store_router)
+    app.include_router(agent_router)
 
     class BodyTooLarge(Exception):
         pass

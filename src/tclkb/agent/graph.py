@@ -1,0 +1,385 @@
+"""决策图：router → plan ⇄ tools → compose → verify（→ fallback）。
+
+图结构就是这里的全部「流程」：没有 if/else 式的业务分支，节点只做一件事，
+下一步走哪条边由 `_route_*` 函数按状态决定（docs/31 §5）。
+
+为什么 verify 是节点而不是工具：
+    工具是模型可以「选择调用」的，节点是图的一部分。把证据校验做成节点，
+    模型就没有权限跳过它——这是「模型只表达、系统定真假」的结构保证。
+
+三条工程约束：
+    · 步数预算 6：`plan` 发现超预算就把 tool_calls 剥掉，强制作答；
+    · 死循环检测：同一工具同一参数连续两次，视为模型卡住，强制作答；
+    · 任何节点抛异常都不让整轮崩：决策失败走 compose（空草稿）→ verify 不过
+      → fallback 确定性管线，用户始终能拿到一句「正确但机械」的回答。
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import (AIMessage, AnyMessage, HumanMessage, SystemMessage,
+                                     ToolMessage)
+from langgraph.graph import END, START, StateGraph
+from langgraph.prebuilt import ToolNode
+
+from . import prompts
+from .state import AgentState
+from .tools import summarize_result, summarize_args
+from .verify import evidence_payload, verify_answer
+
+# 决策节点最多保留的历史轮数：4 轮足够覆盖「先说品类、再说预算」的常见节奏。
+CONTEXT_TURNS = 4
+
+# 域切换信号：出现这些词就重新分域，不沿用上一轮的 domain。
+# 用规则而不是模型判断，是因为「省一次调用」是这条快路径的全部目的，
+# 再调一次模型就又绕回来了。
+DOMAIN_SWITCH_WORDS = (
+    "售后", "维修", "报修", "保修", "故障", "坏了", "不制冷", "不启动", "退换", "退货",
+    "订单", "物流", "发货", "快递", "催单", "安装",
+)
+
+
+def _domain_switch(message: str) -> bool:
+    """这句话是否可能切换业务域（用于跳过重复分域）。"""
+    return any(word in (message or "") for word in DOMAIN_SWITCH_WORDS)
+
+
+def _last_user_text(messages: list[AnyMessage]) -> str:
+    """取最近一条用户原话；没有就返回空串（首轮异常时用于兜底）。"""
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            return str(message.content)
+    return ""
+
+
+def _last_ai_text(messages: list[AnyMessage]) -> str:
+    """取最近一条 AI 消息的正文（plan 的结论要点，作为 compose 的草稿）。"""
+    for message in reversed(messages):
+        if isinstance(message, AIMessage) and not getattr(message, "tool_calls", None):
+            return str(message.content or "")
+    return ""
+
+
+def _recent_context(messages: list[AnyMessage], max_messages: int) -> tuple[list[AnyMessage], list[AnyMessage]]:
+    """截取最近若干轮作为模型上下文，返回 (保留, 被剪掉)。
+
+    只在 HumanMessage 处下刀：一轮 = 用户消息 + 之后的工具调用/结果，
+    从 AIMessage 或 ToolMessage 中间切开会让模型看到「孤立的工具结果」，
+    部分供应商会直接 400。
+    """
+    if len(messages) <= max_messages:
+        return list(messages), []
+    # 从前往后找第一个「从这里到结尾不超过预算」的 HumanMessage。
+    start = len(messages)
+    for index, message in enumerate(messages):
+        if isinstance(message, HumanMessage) and len(messages) - index <= max_messages:
+            start = index
+            break
+    if start == len(messages):
+        # 单轮本身就超长（工具结果很多）：退回到最后一条用户消息，至少保证语义完整。
+        for index in range(len(messages) - 1, -1, -1):
+            if isinstance(messages[index], HumanMessage):
+                start = index
+                break
+    return list(messages[start:]), list(messages[:start])
+
+
+def _summarize(dropped: list[AnyMessage], limit: int = 600) -> str:
+    """把被剪掉的消息压成确定性摘要（不调模型，不额外花钱）。
+
+    只保留角色 + 前 80 字：目的是让模型知道前面聊过什么，
+    不是让它复述；真正的事实必须重新查工具，所以摘要不追求完整。
+    """
+    if not dropped:
+        return ""
+    lines = []
+    for message in dropped:
+        role = {"human": "用户", "ai": "客服", "tool": "工具"}.get(message.type, message.type)
+        text = str(message.content or "").replace("\n", " ")[:80]
+        if text:
+            lines.append(f"{role}: {text}")
+    return ("\n".join(lines))[:limit]
+
+
+def _evidence_text(observations: list[dict], per_item: int = 1600, max_items: int = 6) -> str:
+    """把本轮观测拼成给表达模型的「事实块」。
+
+    截断策略：只看最近 max_items 条观测、每条 1600 字。工具输出可能很长，
+    全塞进去既贵又会淹没重点；被截掉的部分不影响校验，因为校验用的是
+    完整 observations，而不是这段文本。
+    """
+    if not observations:
+        return ""
+    blocks = []
+    for observation in observations[-max_items:]:
+        payload = {
+            "tool": observation.get("tool"),
+            "ok": observation.get("ok"),
+            "data": observation.get("data"),
+            "error": observation.get("error"),
+        }
+        text = json.dumps(payload, ensure_ascii=False, default=str)
+        blocks.append(text[:per_item])
+    return "\n---\n".join(blocks)
+
+
+def _parse_router_json(text: str) -> dict:
+    """解析分域节点的 JSON；失败时返回空 dict 由调用方兜底。"""
+    raw = (text or "").strip()
+    raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    try:
+        value = json.loads(raw)
+    except Exception:  # noqa: BLE001 - 模型输出不可控，解析失败不算异常
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
+                tools: list, checkpointer: Any = None,
+                max_steps: int = 6, max_messages: int = 12,
+                recursion_limit: int = 12):
+    """组装并编译决策图。
+
+    参数：
+        decide_model    决策模型（router + plan）
+        compose_model   表达模型（compose）
+        tools           build_tools() 的结果，交给 ToolNode 执行
+        checkpointer    None=不持久化；MemorySaver/PostgresSaver=按 thread_id 存
+        max_steps       单轮工具调用预算
+        max_messages    上下文消息上限（超过就压 summary）
+        recursion_limit 图级递归上限，编译时写入调用配置
+    """
+    tool_node = ToolNode(tools)
+
+    # ---------------- 节点实现 ----------------
+
+    def router_node(state: AgentState) -> dict:
+        """判定本轮的域：guide / service / order / chat。
+
+        决策本身也交给模型（docs/31 §5.1）。失败时沿用上一轮 domain，
+        再失败就按 guide 处理——分错域的代价远小于整轮失败。
+
+        省一次模型调用的快路径：会话已有域、且这句话没有出现域的切换信号时，
+        直接沿用上一轮的域。实测一次调用约 1.5 秒，多轮对话里省下来的是
+        用户能感知到的延迟；域切换信号用规则判断（宁可多判一次，不能漏判）。
+        """
+        message = _last_user_text(state.get("messages") or [])
+        previous = state.get("domain") or ""
+        if previous and not _domain_switch(message):
+            return {"domain": previous}
+        try:
+            response = decide_model.invoke([
+                SystemMessage(content=prompts.ROUTER_SYSTEM),
+                HumanMessage(content=message),
+            ])
+            parsed = _parse_router_json(str(response.content))
+        except Exception:  # noqa: BLE001 - 分域失败不阻塞主流程
+            parsed = {}
+        domain = str(parsed.get("domain") or "").strip().lower()
+        if domain not in {"guide", "service", "order", "chat"}:
+            domain = state.get("domain") or "guide"
+        return {"domain": domain}
+
+    def plan_node(state: AgentState) -> dict:
+        """决定下一步：调用工具 / 追问 / 直接作答。
+
+        预算与死循环都在这里拦：超预算或重复调用时，把 tool_calls 剥掉，
+        让模型（或空草稿）进入表达阶段，而不是把循环交给 API 的报错。
+        """
+        messages = list(state.get("messages") or [])
+        kept, dropped = _recent_context(messages, max_messages)
+        context: list[AnyMessage] = [SystemMessage(content=prompts.plan_system(state.get("domain") or "guide"))]
+        summary = state.get("summary") or _summarize(dropped)
+        if summary:
+            context.append(SystemMessage(content=f"【更早的对话摘要】\n{summary}"))
+        context.extend(kept)
+
+        try:
+            response = decide_model.bind_tools(tools).invoke(context)
+        except Exception as exc:  # noqa: BLE001 - 决策失败也要给用户一个答复
+            return {"messages": [AIMessage(content="")], "summary": summary,
+                    "verify_note": f"决策模型调用失败：{type(exc).__name__}"}
+
+        calls = getattr(response, "tool_calls", None) or []
+        over_budget = int(state.get("step_count") or 0) >= max_steps
+        repeated = False
+        if calls:
+            last = (state.get("observations") or [])
+            if last:
+                previous = last[-1]
+                repeated = (
+                    previous.get("tool") == calls[0].get("name")
+                    and (previous.get("args") or {}) == (calls[0].get("args") or {})
+                )
+        if calls and (over_budget or repeated):
+            # 剥掉工具调用、只保留文本结论：不设 id，交给 add_messages 生成，
+            # 否则可能和上一条消息撞 id 被覆盖。
+            return {"messages": [AIMessage(content=str(response.content or ""))],
+                    "summary": summary}
+        return {"messages": [response], "summary": summary}
+
+    def tools_node(state: AgentState) -> dict:
+        """执行工具，并把每个结果写进 observations。
+
+        observations 是「本轮证据域」：只追加、不修改，verify 与 compose 都只认它。
+        工具报错不会中断图——错误信封也是观测的一部分，模型能看到并改口。
+        """
+        output = tool_node.invoke({"messages": state.get("messages") or []})
+        new_messages = list(output.get("messages") or [])
+        observations = list(state.get("observations") or [])
+        calls = {call.get("id"): call for message in state.get("messages") or []
+                 if isinstance(message, AIMessage)
+                 for call in (getattr(message, "tool_calls", None) or [])}
+        for message in new_messages:
+            if not isinstance(message, ToolMessage):
+                continue
+            try:
+                payload = json.loads(message.content)
+            except Exception:  # noqa: BLE001 - 工具必须返回信封；解析不了就包成一个错误
+                payload = {"ok": False, "data": None, "evidence": [],
+                           "error": {"code": "unavailable", "message": "工具返回格式异常"},
+                           "meta": {}}
+            payload["tool"] = message.name or (calls.get(message.tool_call_id, {}) or {}).get("name", "")
+            payload["args"] = (calls.get(message.tool_call_id, {}) or {}).get("args", {})
+            # call_id 让前端能把 tool.result 对上同一条 tool.call 时间线。
+            payload["call_id"] = message.tool_call_id
+            observations.append(payload)
+        return {"messages": new_messages, "observations": observations,
+                "step_count": int(state.get("step_count") or 0) + 1}
+
+    def direct_node(state: AgentState) -> dict:
+        """ask_user 的固定模板直接作为回答：它不含事实陈述，不进证据校验。"""
+        question = ""
+        for observation in reversed(state.get("observations") or []):
+            if observation.get("tool") == "ask_user" and observation.get("ok"):
+                question = (observation.get("data") or {}).get("question") or ""
+                break
+        return {"answer": question or "能再具体说一点吗？比如想要什么品类、预算大概多少？",
+                "direct_answer": True}
+
+    def compose_node(state: AgentState) -> dict:
+        """把事实改写成给用户的正文。
+
+        只做表达：提示词禁止引入新事实，写完后由 verify 节点兜底。
+        模型调用失败时返回空正文，后续 verify 必然不通过 → fallback 兜底。
+        """
+        message = _last_user_text(state.get("messages") or [])
+        draft = _last_ai_text(state.get("messages") or [])
+        try:
+            response = compose_model.invoke([
+                SystemMessage(content=prompts.COMPOSE_SYSTEM),
+                HumanMessage(content=prompts.compose_user(
+                    message=message,
+                    evidence_text=_evidence_text(state.get("observations") or []),
+                    draft=draft,
+                    verify_note=state.get("verify_note") or "",
+                )),
+            ])
+            text = str(response.content or "").strip()
+        except Exception:  # noqa: BLE001 - 表达失败由降级管线接管
+            text = ""
+        if not text:
+            # 表达模型失败时，plan 节点给出的结论要点通常已经是一段可用的话；
+            # 用它顶上仍要过 verify，不合格会照常降级。
+            text = draft
+        return {"answer": text}
+
+    def verify_node(state: AgentState) -> dict:
+        """证据闭包校验（代码，模型不可跳过）。
+
+        通过：清空失败原因，进入 END。
+        第一次失败：记录原因、打回 compose 重写（最多一次）。
+        第二次失败：标记 degraded，进入 fallback。
+        """
+        ok, reason = verify_answer(state.get("answer") or "",
+                                   state.get("observations") or [],
+                                   domain=state.get("domain") or "guide")
+        if ok:
+            return {"verify_note": ""}
+        retry = int(state.get("verify_retry") or 0)
+        if retry < 1:
+            return {"verify_note": reason, "verify_retry": retry + 1}
+        return {"verify_note": reason, "degraded": True}
+
+    def fallback_node(state: AgentState) -> dict:
+        """确定性管线：用现有 guide.guide 作答。
+
+        事实一定正确（模板 + 库内数据），只是读起来机械。降级时前端会看到
+        degraded=true，可以显示「已切换到标准回答」。
+        """
+        message = _last_user_text(state.get("messages") or [])
+        try:
+            from ..shop import guide
+            result = guide.guide(message, limit=3)
+            text = str(result.get("reply") or "")
+        except Exception as exc:  # noqa: BLE001 - 连模板都失败时给固定话术
+            text = "这个问题我暂时没能查到可靠依据，请换个说法，或转人工客服继续处理。"
+            state["verify_note"] = f"fallback 失败：{type(exc).__name__}"
+        return {"answer": text, "degraded": True, "direct_answer": True}
+
+    def handoff_node(state: AgentState) -> dict:
+        """转人工：固定话术 + 已收集到的上下文摘要（M2 由 escalate_to_human 复用）。"""
+        return {"answer": ("这个操作涉及拆机、电路或燃气，属于必须由专业师傅上门的范围，"
+                           "我不能指导你自己动手。已经为你记录问题，转人工客服继续处理。"),
+                "direct_answer": True}
+
+    # ---------------- 条件边 ----------------
+
+    def route_after_plan(state: AgentState) -> str:
+        """plan 之后：有工具调用就去执行，否则进入表达。"""
+        messages = state.get("messages") or []
+        last = messages[-1] if messages else None
+        if isinstance(last, AIMessage) and (getattr(last, "tool_calls", None) or []):
+            return "tools"
+        return "compose"
+
+    def route_after_tools(state: AgentState) -> str:
+        """工具执行后：ask_user 直接收尾，其余回到 plan 继续决策。"""
+        observations = state.get("observations") or []
+        if observations and observations[-1].get("tool") == "ask_user" \
+                and observations[-1].get("ok"):
+            return "direct"
+        return "plan"
+
+    def route_after_verify(state: AgentState) -> str:
+        """校验之后：通过就结束；第一次失败重写；仍失败降级。
+
+        verify_retry 是「失败次数」：1 表示还有一次重写额度，2 表示已经重写过。
+        """
+        if state.get("degraded"):
+            return "fallback"
+        if state.get("verify_note") and int(state.get("verify_retry") or 0) <= 1:
+            return "compose"
+        if state.get("verify_note"):
+            return "fallback"
+        return END
+
+    builder = StateGraph(AgentState)
+    builder.add_node("router", router_node)
+    builder.add_node("plan", plan_node)
+    builder.add_node("tools", tools_node)
+    builder.add_node("direct", direct_node)
+    builder.add_node("compose", compose_node)
+    builder.add_node("verify", verify_node)
+    builder.add_node("fallback", fallback_node)
+    builder.add_node("handoff", handoff_node)
+
+    builder.add_edge(START, "router")
+    builder.add_edge("router", "plan")
+    builder.add_conditional_edges("plan", route_after_plan,
+                                  {"tools": "tools", "compose": "compose"})
+    builder.add_conditional_edges("tools", route_after_tools,
+                                  {"plan": "plan", "direct": "direct"})
+    builder.add_edge("compose", "verify")
+    builder.add_conditional_edges("verify", route_after_verify,
+                                  {"compose": "compose", "fallback": "fallback", END: END})
+    builder.add_edge("direct", END)
+    builder.add_edge("fallback", END)
+    builder.add_edge("handoff", END)
+
+    # recursion_limit 由运行时在 invoke 配置里传（见 runtime），
+    # 不挂在编译产物上：那样做依赖未公开属性，升级小版本就可能失效。
+    return builder.compile(checkpointer=checkpointer)

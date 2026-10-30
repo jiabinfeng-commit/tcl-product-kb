@@ -1,0 +1,479 @@
+"""运行时：把图接到 HTTP、SSE 与 ``conv_*`` 投影上。
+
+职责边界
+--------
+    · 会话生命周期（建会话、查会话、按身份隔离）；
+    · 图外的前置守卫（红线不模型、不检索）；
+    · 把图的中间更新翻译成 SSE 事件（前端时间线）；
+    · 一轮结束后把结果投影进 ``conv_message`` / ``conv_session.state``。
+
+一条硬规则：**图状态是唯一真相，``conv_*`` 只是只读投影**（docs/31 §11）。
+所以这里只做「读图状态 → 写投影」，任何地方都不允许反向改图状态；
+投影失败只告警，不影响用户已经看到的回答。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any, Iterator
+
+from langgraph.errors import GraphRecursionError
+
+from . import events
+from .verify import collect_final_evidence
+
+# 新会话的欢迎语。固定模板，不含任何商品事实，因此不需要证据校验。
+GREETING = ("你好，我是星澜智能客服。可以帮你选型号、查参数与说明书、看订单和售后。"
+            "直接说需求就行，比如「4000 以内的 55 寸电视」。")
+
+# 会话表 agent 列的取值。conv_session.agent 有 CHECK 约束（shopping/aftersales/qa），
+# 走 Agent 的会话仍记为 shopping，用 state 里的 p10 标记区分，避免改约束影响旧数据。
+SESSION_AGENT = "shopping"
+
+
+@dataclass(slots=True)
+class RuntimeConfig:
+    """运行参数，全部来自 config/settings.yaml 的 agent 段（不写死）。"""
+
+    enabled: bool = True            # 总开关；关掉后接口返回 503
+    max_steps: int = 6              # 单轮工具预算
+    turn_timeout: float = 20.0      # 单轮软超时（秒）
+    recursion_limit: int = 20       # 图递归上限；一个工具步消耗 2 个 superstep
+    max_messages: int = 12          # 上下文条数上限
+    checkpoint: str = "memory"      # memory | postgres
+
+
+def load_runtime_config() -> RuntimeConfig:
+    """从 settings.yaml 读取 Agent 配置；配置缺失时用默认值。"""
+    from ..config.loader import load_settings
+
+    agent = getattr(load_settings(), "agent", None)
+    if agent is None:  # 老配置文件没有 agent 段
+        return RuntimeConfig()
+    return RuntimeConfig(enabled=bool(agent.enabled), max_steps=int(agent.max_steps),
+                         turn_timeout=float(agent.turn_timeout),
+                         recursion_limit=int(agent.recursion_limit),
+                         max_messages=int(agent.max_messages),
+                         checkpoint=str(agent.checkpoint))
+
+
+def _dsn() -> str:
+    """从配置与环境变量拼出 PostgresSaver 用的 DSN（密码不落盘）。"""
+    from ..storage import pg
+
+    info = pg.pg_info()
+    return info.dsn(pg._password())  # noqa: SLF001 - 复用同一处密码读取逻辑
+
+
+class AgentRuntime:
+    """一张图 + 一个会话存储，进程内单例。
+
+    字段：
+        graph        编译后的 LangGraph 图
+        tools        工具清单（给 SSE 摘要与测试用）
+        config       运行参数
+        checkpointer 会话状态存储（M1 内存，M2 换 PostgresSaver）
+    """
+
+    def __init__(self, graph, tools: list, config: RuntimeConfig, checkpointer: Any = None):
+        self.graph = graph
+        self.tools = tools
+        self.config = config
+        self.checkpointer = checkpointer
+
+    # ---------------- 构建 ----------------
+
+    @classmethod
+    def build(cls, *, decide_model=None, compose_model=None,
+              checkpointer: Any = None) -> "AgentRuntime":
+        """按配置组装运行时。
+
+        参数都可注入：离线回归传假模型 + MemorySaver，线上走真实模型。
+        """
+        from .graph import build_graph
+        from .models import build_chat_model
+        from .tools import build_tools
+
+        config = load_runtime_config()
+        tools = build_tools()
+        if decide_model is None:
+            decide_model = build_chat_model()
+        if compose_model is None:
+            compose_model = build_chat_model()
+        if checkpointer is None:
+            checkpointer = cls._build_checkpointer(config)
+
+        graph = build_graph(
+            decide_model=decide_model,
+            compose_model=compose_model,
+            tools=tools,
+            checkpointer=checkpointer,
+            max_steps=config.max_steps,
+            max_messages=config.max_messages,
+            recursion_limit=config.recursion_limit,
+        )
+        return cls(graph=graph, tools=tools, config=config, checkpointer=checkpointer)
+
+    @staticmethod
+    def _build_checkpointer(config: RuntimeConfig) -> Any:
+        """构造 checkpointer：M1 用内存，M2 用 Postgres。
+
+        postgres 模式失败时**退回内存**并打印告警：演示环境里
+        「会话不能续跑」比「服务起不来」好得多；告警让人知道要跑迁移。
+        """
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        if config.checkpoint != "postgres":
+            return InMemorySaver()
+        try:
+            from langgraph.checkpoint.postgres import PostgresSaver
+
+            saver = PostgresSaver.from_conn_string(_dsn())
+            saver.setup()
+            return saver
+        except Exception as exc:  # noqa: BLE001 - 降级而不是阻断
+            print(f"[warn] PostgresSaver 不可用，退回到内存 checkpointer：{exc}")
+            return InMemorySaver()
+
+    # ---------------- 会话 ----------------
+
+    def create_session(self, user_id: str) -> dict:
+        """新建 Agent 会话，返回 {session_id, thread_id, greeting, messages}。
+
+        thread_id 直接复用 session_id：两者一一对应，投影与续跑都不需要
+        额外映射；`agent_thread_id` 列显式记下它，方便以后解耦。
+        """
+        from ..storage import pg
+
+        session_id = uuid.uuid4().hex
+        state = {"p10": True, "version": 1}
+        with pg.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO conv_session (id, user_id, agent, state, agent_thread_id)
+                VALUES (%s, %s, %s, %s::jsonb, %s)
+                """,
+                (session_id, user_id, SESSION_AGENT, json.dumps(state), session_id),
+            )
+        return {"session_id": session_id, "thread_id": session_id,
+                "greeting": GREETING, "messages": [], "notice": self._demo_notice()}
+
+    def get_session(self, session_id: str, user_id: str) -> dict | None:
+        """读取会话与最近消息；不属于当前身份返回 None（接口层转 404）。
+
+        只读 ``conv_*``，不碰图状态：图是真相，但页面只需要展示投影。
+        """
+        from ..storage import pg
+
+        with pg.connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT agent_thread_id FROM conv_session WHERE id = %s AND user_id = %s",
+                        (session_id, user_id))
+            row = cur.fetchone()
+            if row is None:
+                return None
+            thread_id = row[0] or session_id
+            cur.execute("""
+                SELECT role, content, payload, created_at
+                  FROM conv_message WHERE session_id = %s ORDER BY id DESC LIMIT 40
+            """, (session_id,))
+            rows = cur.fetchall()
+        messages = [{"role": role, "content": content,
+                     "payload": payload or {},
+                     "created_at": created.isoformat()}
+                    for role, content, payload, created in reversed(rows)]
+        return {"session_id": session_id, "thread_id": thread_id,
+                "messages": messages, "notice": self._demo_notice()}
+
+    @staticmethod
+    def _demo_notice() -> str:
+        """演示数据提示，和商城其它接口保持同一句话。"""
+        from ..shop import store
+
+        return store.DEMO_NOTICE
+
+    # ---------------- 一轮对话 ----------------
+
+    def iter_turn(self, session_id: str, message: str, user_id: str) -> Iterator[tuple[str, dict]]:
+        """跑一轮，产出 (事件名, 载荷)。
+
+        顺序：turn.start → (红色拦截 | 图事件) → answer.delta… → answer.final → turn.end。
+        这里不写 HTTP，纯迭代器，方便 API 层、测试和离线回放共用。
+        """
+        started = time.perf_counter()
+        session = self.get_session(session_id, user_id)
+        if session is None:
+            yield events.ERROR, {"code": "not_found", "message": "会话不存在",
+                                 "recoverable": False}
+            return
+
+        text = (message or "").strip()
+        if not text:
+            yield events.ERROR, {"code": "invalid_args", "message": "消息不能为空",
+                                 "recoverable": True}
+            return
+
+        turn_id = uuid.uuid4().hex
+        thread_id = session["thread_id"]
+        yield events.TURN_START, {"turn_id": turn_id, "session_id": session_id}
+
+        # ---- 图外守卫：红线不进图、不调模型（docs/31 §9） ----
+        handoff = self._guard(text)
+        if handoff:
+            yield events.PHASE, {"name": "thinking"}
+            yield events.ANSWER_FINAL, {
+                "text": handoff, "evidence": [], "compose": "handoff",
+                "degraded": False, "notice": self._demo_notice(),
+            }
+            yield events.TURN_END, {"turn_id": turn_id, "steps": 0,
+                                    "latency_ms": int((time.perf_counter() - started) * 1000)}
+            self._project(session_id, turn_id, text, handoff, [], steps=0, degraded=False)
+            return
+
+        # ---- 跑图 ----
+        final_observations: list[dict] = []
+        final_answer = ""
+        final_steps = 0
+        final_degraded = False
+        final_note = ""
+        for event_name, payload in self._stream_graph(thread_id, text, user_id, turn_id):
+            if event_name == "__state__":
+                final_answer = payload["answer"]
+                final_observations = payload["observations"]
+                final_steps = payload["steps"]
+                final_degraded = payload["degraded"]
+                final_note = payload.get("verify_note", "")
+                continue
+            yield event_name, payload
+
+        for chunk in events.chunk_text(final_answer):
+            yield events.ANSWER_DELTA, {"text": chunk}
+
+        yield events.ANSWER_FINAL, {
+            "text": final_answer,
+            "evidence": collect_final_evidence(final_observations),
+            "compose": "fallback" if final_degraded else "agent",
+            "degraded": final_degraded,
+            "notice": self._demo_notice(),
+            "verify_note": final_note,
+        }
+
+        latency = int((time.perf_counter() - started) * 1000)
+        yield events.TURN_END, {"turn_id": turn_id, "steps": final_steps, "latency_ms": latency}
+
+        # ---- 投影（失败只告警，不影响已经发出的回答） ----
+        try:
+            self._project(session_id, turn_id, text, final_answer,
+                          final_observations, steps=final_steps, degraded=final_degraded)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[warn] Agent 会话投影失败：{exc}")
+
+    def _stream_graph(self, thread_id: str, message: str, user_id: str,
+                      turn_id: str) -> Iterator[tuple[str, dict]]:
+        """执行图并把节点更新翻译成事件；最后产出一条 ``__state__`` 汇总。
+
+        为什么用 `stream_mode="updates"`：它按节点返回增量，正好能映射成
+        「工具开始/工具结束」这类时间线事件；token 级流式交给 compose 之后
+        的统一分片（先校验后发送）。
+        """
+        from .state import initial_state
+
+        config = {"configurable": {"thread_id": thread_id},
+                  "recursion_limit": self.config.recursion_limit}
+        state = initial_state(message, user_id=user_id, turn_id=turn_id)
+        observed = 0  # 已经发过 tool.result 的观测条数
+        deadline = time.perf_counter() + self.config.turn_timeout
+        yield events.PHASE, {"name": "thinking"}
+
+        try:
+            stream = self.graph.stream(state, config=config, stream_mode="updates")
+            for update in stream:
+                for node, payload in (update or {}).items():
+                    yield from self._translate(node, payload, observed)
+                    observed = self._count_observations(node, payload, observed)
+                if time.perf_counter() > deadline:
+                    # 软超时：不再等后续节点，直接读当前状态降级收尾。
+                    break
+        except GraphRecursionError:
+            # 兜底：预算/死循环判断失效时，图递归上限仍能拦住；
+            # 此时按当前状态收尾，用户拿到的可能是空正文 → 由调用方兜底话术接住。
+            print("[warn] Agent 图触发递归上限，按当前状态收尾")
+
+        values = self.graph.get_state(config).values or {}
+        yield "__state__", {
+            "answer": str(values.get("answer") or "").strip()
+            or "这个问题我暂时没能查到可靠依据，请换个说法，或转人工客服继续处理。",
+            "observations": values.get("observations") or [],
+            "steps": int(values.get("step_count") or 0),
+            "degraded": bool(values.get("degraded")),
+            # verify_note 只在最后一次校验失败时非空，随 answer.final 一起下发，
+            # 用来定位「为什么降级」——不展示给用户，但排障与评测都需要它。
+            "verify_note": str(values.get("verify_note") or ""),
+        }
+
+    @staticmethod
+    def _count_observations(node: str, payload: dict, observed: int) -> int:
+        """记录已经发出过 tool.result 的观测条数。"""
+        if node != "tools":
+            return observed
+        return len(payload.get("observations") or [])
+
+    @staticmethod
+    def _translate(node: str, payload: dict, observed: int):
+        """把一个节点的增量翻译成 SSE 事件（工具调用/结果/阶段）。
+
+        单独抽出来是为了让主循环只负责「读流」，事件映射可以单测。
+        """
+        if node == "plan":
+            for item in payload.get("messages") or []:
+                for call in getattr(item, "tool_calls", None) or []:
+                    yield events.TOOL_CALL, {
+                        "id": call.get("id"),
+                        "name": call.get("name"),
+                        "args_summary": AgentRuntime._summarize_args(call),
+                    }
+        elif node == "tools":
+            yield events.PHASE, {"name": "tool"}
+            observations = payload.get("observations") or []
+            for observation in observations[observed:]:
+                yield events.TOOL_RESULT, {
+                    "id": observation.get("call_id"),
+                    "ok": bool(observation.get("ok")),
+                    "summary": AgentRuntime._summarize_result(observation),
+                    "evidence_count": len(observation.get("evidence") or []),
+                    "tool": observation.get("tool"),
+                }
+        elif node in {"compose", "verify"}:
+            # verify 返回 verify_note 表示打回重写，前端阶段条要重新显示「正在组织回答」。
+            if node == "compose" or payload.get("verify_note") or payload.get("degraded"):
+                yield events.PHASE, {"name": "composing"}
+
+
+    @staticmethod
+    def _summarize_args(call: dict) -> str:
+        """工具参数的一行摘要（时间线展示用）。"""
+        from .tools import summarize_args
+
+        return summarize_args(call.get("name") or "", call.get("args") or {})
+
+    @staticmethod
+    def _summarize_result(observation: dict) -> str:
+        """工具结果的一行摘要（时间线展示用）。"""
+        from .tools import summarize_result
+
+        return summarize_result(observation)
+
+    @staticmethod
+    def _guard(message: str) -> str:
+        """图外前置守卫：红线命中就直接转人工，返回固定话术。
+
+        放在图外是刻意的：命中红线时连 router 都不该跑，模型没有机会
+        对「拆机」「加制冷剂」这类问题发表任何建议（docs/31 §9）。
+        """
+        from ..shop.aftersales import redline_hit
+
+        hit = redline_hit(message)
+        if not hit:
+            return ""
+        return (f"你提到的情况涉及「{hit['label']}」，属于必须由专业师傅上门处理的范围，"
+                "我不能指导你自己操作。已经记录你的问题，转人工客服会尽快联系你。")
+
+    # ---------------- 投影 ----------------
+
+    def _project(self, session_id: str, turn_id: str, user_message: str, answer: str,
+                 observations: list[dict], *, steps: int, degraded: bool) -> None:
+        """把一轮结果投影进 conv_message / conv_session.state（单事务、幂等）。
+
+        幂等键是 payload->>'turn_id'：同一个 turn 重复投影（重试、流式重放）
+        只会有第一份，不会出现两条一样的回复。
+        """
+        from ..storage import pg
+
+        evidence = collect_final_evidence(observations, limit=20)
+        payload = {
+            "turn_id": turn_id,
+            "evidence": evidence,
+            "degraded": degraded,
+            "steps": steps,
+            "tools": [item.get("tool") for item in observations],
+        }
+        with pg.connect() as conn, conn.cursor() as cur:
+            cur.execute("""
+                SELECT 1 FROM conv_message
+                 WHERE session_id = %s AND role = 'assistant'
+                   AND payload->>'turn_id' = %s LIMIT 1
+            """, (session_id, turn_id))
+            if cur.fetchone() is not None:
+                return
+            cur.execute("""
+                INSERT INTO conv_message (session_id, role, content, payload)
+                VALUES (%s, 'user', %s, %s::jsonb)
+            """, (session_id, user_message, json.dumps({"turn_id": turn_id})))
+            cur.execute("""
+                INSERT INTO conv_message (session_id, role, content, payload)
+                VALUES (%s, 'assistant', %s, %s::jsonb)
+            """, (session_id, answer, json.dumps(payload, ensure_ascii=False)))
+            cur.execute("""
+                UPDATE conv_session
+                   SET state = coalesce(state, '{}'::jsonb) || %s::jsonb,
+                       updated_at = now()
+                 WHERE id = %s
+            """, (json.dumps({"steps": steps, "degraded": degraded}), session_id))
+
+    async def astream_turn(self, session_id: str, message: str,
+                           user_id: str) -> Any:
+        """异步版迭代器：把同步图执行挪到线程，事件经队列回到事件循环。
+
+        为什么不用 `await graph.ainvoke`：图里的工具是同步 psycopg 调用，
+        直接在事件循环里跑会噎住所有 SSE 连接（docs/31 §16 风险表）。
+        """
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+
+        def worker() -> None:
+            """后台线程：跑同步迭代器，把每条事件塞进队列，最后放哨兵。"""
+            try:
+                for event_name, payload in self.iter_turn(session_id, message, user_id):
+                    loop.call_soon_threadsafe(queue.put_nowait, (event_name, payload))
+            except Exception as exc:  # noqa: BLE001 - 异常要变成 error 事件
+                loop.call_soon_threadsafe(queue.put_nowait, (
+                    events.ERROR,
+                    {"code": "unavailable", "message": f"服务内部错误：{type(exc).__name__}",
+                     "recoverable": True},
+                ))
+            finally:
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+
+        thread = asyncio.to_thread(worker)
+        task = asyncio.ensure_future(thread)
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            yield item
+        await task
+
+
+_RUNTIME: AgentRuntime | None = None
+
+
+def get_runtime() -> AgentRuntime:
+    """进程内单例：图与 checkpointer 都很重，不能每个请求重新构造。
+
+    第一次调用失败会直接抛出（配置/环境问题应该早点暴露），但异常信息
+    不含密钥；构造成功后缓存在模块级变量里。
+    """
+    global _RUNTIME
+    if _RUNTIME is None:
+        _RUNTIME = AgentRuntime.build()
+    return _RUNTIME
+
+
+def reset_runtime(runtime: AgentRuntime | None = None) -> AgentRuntime | None:
+    """替换/清空单例，供离线测试注入假模型使用。"""
+    global _RUNTIME
+    _RUNTIME = runtime
+    return _RUNTIME

@@ -1,0 +1,87 @@
+"""Agent 图状态（docs/31 §6）。
+
+六个设计字段 + 五个实现补充字段。补充字段不进设计文档的「概念模型」，
+但图里的节点确实需要它们，写在这里统一说明：
+
+    turn_id        本轮 id，投影到 conv_message 时做幂等键的一半
+    answer         最终正文（verify 通过后才有值）
+    degraded       True 表示走了确定性降级管线
+    verify_note    最近一次校验失败的原因，作为重写时的反馈
+    verify_retry   已经重写过几次（最多 1 次）
+    direct_answer  ask_user 这类固定模板回答，跳过 verify
+
+三条不变量（对应 docs/31）：
+    1. observations 只追加不修改，它的并集就是本轮证据域；
+    2. 写操作必须先写 pending_action 并经 confirm 节点；
+    3. user_id 只有服务端能写，工具参数里不出现它。
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, TypedDict
+
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
+
+
+class AgentState(TypedDict, total=False):
+    """图里流动的状态。
+
+    字段用途：
+        messages       对话与工具调用轨迹（add_messages 负责按 id 去重合并）
+        observations   本轮工具输出信封，元素形如
+                       {"tool": "search_products", "ok": True, "data": {...},
+                        "evidence": [...], "error": None, "meta": {...}}
+        pending_action 待确认写操作的草稿 + 一次性令牌（M2 的 interrupt 用）
+        step_count     本轮已执行工具次数，用于预算
+        domain         当前域：guide / service / order，决定挂哪组工具
+        summary        早于上下文窗口的消息压成的摘要（确定性截断，不调模型）
+        user_id        身份，服务端注入，模型不可写
+        turn_id        本轮 id
+        answer         最终正文
+        degraded       是否降级作答
+        verify_note    上次校验失败原因（重写反馈）
+        verify_retry   已重写次数
+        direct_answer  True 表示 answer 是固定模板，不走证据校验
+    """
+
+    # add_messages：相同 id 的消息覆盖而不是重复追加，checkpointer 恢复时才不会出现重影。
+    messages: Annotated[list[AnyMessage], add_messages]
+    # 普通列表（覆盖语义）：每轮由 tools 节点写入「历史 + 本次新增」的合并结果，
+    # 新一轮从空列表开始，保证证据域只覆盖本轮。
+    observations: list[dict[str, Any]]
+    pending_action: dict[str, Any] | None
+    step_count: int
+    domain: str
+    summary: str
+    user_id: str
+    turn_id: str
+    answer: str
+    degraded: bool
+    verify_note: str
+    verify_retry: int
+    direct_answer: bool
+
+
+def initial_state(message: str, *, user_id: str, turn_id: str, domain: str = "") -> dict:
+    """构造一轮的初始状态。
+
+    只填「本轮必须重置」的字段：step_count=0、observations=[]、retry 归零。
+    messages 由 add_messages 合并进历史，所以这里只放本轮用户消息。
+    """
+    from langchain_core.messages import HumanMessage
+
+    return {
+        "messages": [HumanMessage(content=message)],
+        "observations": [],
+        "pending_action": None,
+        "step_count": 0,
+        "domain": domain,
+        "user_id": user_id,
+        "turn_id": turn_id,
+        "answer": "",
+        "degraded": False,
+        "verify_note": "",
+        "verify_retry": 0,
+        "direct_answer": False,
+    }

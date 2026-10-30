@@ -360,7 +360,7 @@ class AgentConfig(BaseModel):
     enabled: bool = True
     max_steps: int = Field(6, ge=1, le=12)
     turn_timeout: float = Field(20.0, gt=0, le=120)
-    recursion_limit: int = Field(12, ge=4, le=40)
+    recursion_limit: int = Field(20, ge=4, le=60)
     max_messages: int = Field(12, ge=4, le=40)
     model_decision: str = ""
     model_compose: str = ""
