@@ -2136,3 +2136,139 @@ code {
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* ------------------------------------------------------------
+ * P6 售后：名下设备、排障步骤、报修草稿与工单
+ * ------------------------------------------------------------ */
+
+/* 名下设备行：与示例行同构，放在输入框下方方便点选型号 */
+.device-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 4px;
+}
+
+/* 红线提示：整块用警示色，与普通助手气泡区分开，强调「停止操作」 */
+.aftersales-banner {
+  margin-top: 18px;
+  padding: 14px 18px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.aftersales-banner.is-danger {
+  border-color: #f3c2c4;
+  background: #fdf2f2;
+}
+
+.aftersales-banner strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #a8001a;
+  font-size: 14px;
+}
+
+.aftersales-banner p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+/* 排障步骤列表：编号交给 ol，每步一条原文 + 出处 */
+.step-list {
+  margin: 14px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.step-item {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--white);
+}
+
+.step-text {
+  margin: 0 0 4px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.step-source {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* 「原文摘录」标记：提示这段不是提炼后的步骤 */
+.step-kind {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--soft-blue);
+  color: var(--blue-dark);
+  font-size: 11.5px;
+}
+
+/* 解决/没解决快捷按钮：与示例 chip 同一视觉，避免多一套按钮样式 */
+.quick-replies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* 报修草稿与已创建工单共用卡片 */
+.ticket-card {
+  margin-top: 18px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--white);
+  box-shadow: var(--shadow);
+}
+
+.ticket-card.is-created {
+  border-color: #bfe3cd;
+  background: #f6fcf8;
+}
+
+/* 字段表：两列网格，窄屏自动退成一列 */
+.ticket-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 18px;
+  margin: 12px 0 0;
+}
+
+.ticket-fields div {
+  display: flex;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.ticket-fields dt {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.ticket-fields dd {
+  margin: 0;
+  color: var(--ink);
+}
+
+.ticket-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}

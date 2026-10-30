@@ -94,12 +94,14 @@ def create_app() -> FastAPI:
         不存在的参数 key 如果被放过去，场景会看起来生效、实际没筛任何东西。
         索引/身份失败只告警，不阻塞服务。
         """
-        from ..shop import identity, scenarios
+        from ..shop import crm, identity, scenarios
         scenarios.load_all(strict=True)
         try:
             identity.ensure_demo_profiles()
+            # 演示设备依赖档案 id，必须在档案之后写入。
+            crm.ensure_devices()
         except Exception as e:  # noqa: BLE001
-            print(f"[warn] 演示身份写入失败：{e}")
+            print(f"[warn] 演示身份/设备写入失败：{e}")
         from .pipeline import get_pipeline
         try:
             get_pipeline()

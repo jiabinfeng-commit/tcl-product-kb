@@ -126,6 +126,23 @@ export const shopApi = {
   payOrder: (orderId) => post(`/orders/${orderId}/pay`, {}),
   /** 取消未支付订单并释放预留；已支付订单 409 */
   cancelOrder: (orderId) => post(`/orders/${orderId}/cancel`, {}),
+
+  // ---- P6 售后接口 ----
+  /** 三流分派：返回 {stream, intent, reason}，用于排查一句话该进哪个入口 */
+  route: (q) => get('/route', { q }),
+  /** 新建售后会话：返回 session_id、欢迎语与名下设备 */
+  createAftersalesSession: () => post('/aftersales/sessions', {}),
+  /** 读取售后会话与最近消息，刷新页面后恢复对话 */
+  aftersalesSession: (sessionId) => get(`/aftersales/sessions/${sessionId}`),
+  /** 推进一轮售后对话：红线 → 确认型号 → 排障步骤 → 报修草稿 */
+  aftersalesMessage: (sessionId, message) =>
+    post(`/aftersales/sessions/${sessionId}/messages`, { message }),
+  /**
+   * 确认报修：必须显式传 confirmed=true，否则后端 400。
+   * 重复调用幂等返回同一张工单，不会重复写库。
+   */
+  createServiceOrder: (sessionId) =>
+    post('/service-orders', { session_id: sessionId, confirmed: true }),
 }
 
 // 人民币价格格式化：整数元、千分位，例如 ¥4,999

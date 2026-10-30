@@ -55,6 +55,7 @@ watch(
       <nav class="main-nav" aria-label="主导航">
         <RouterLink to="/" class="nav-link" exact-active-class="is-active">首页</RouterLink>
         <RouterLink to="/guide" class="nav-link" active-class="is-active">导购</RouterLink>
+        <RouterLink to="/aftersales" class="nav-link" active-class="is-active">售后</RouterLink>
         <RouterLink to="/category" class="nav-link" active-class="is-active">全部商品</RouterLink>
         <RouterLink to="/cart" class="nav-link" active-class="is-active">
           购物车

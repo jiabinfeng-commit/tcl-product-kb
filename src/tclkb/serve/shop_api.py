@@ -17,7 +17,8 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..shop import guide, identity, knowledge, order_write, session, store, toolkit
+from ..shop import (aftersales, guide, identity, knowledge, order_write,
+                    routing, session, store, toolkit)
 
 router = APIRouter(prefix="/api/shop", tags=["shop"])
 
@@ -341,6 +342,90 @@ def order_cancel_api(order_id: int,
         return order_write.cancel_order(user_id, order_id)
     except (order_write.OrderError, LookupError) as exc:
         _raise_write_error(exc)
+
+
+# ------------------------------------------------------------
+# P6 售后（红线 / 排障 / 报修）
+# ------------------------------------------------------------
+
+class AftersalesMessageIn(BaseModel):
+    """售后单轮入参：message 为用户原话，1–500 字。
+
+    红线在服务层最先检查，本模型不做关键词校验——把安全判断放在
+    Pydantic 里会让「哪些词算危险」散落在协议层。
+    """
+
+    message: str = Field(..., min_length=1, max_length=500)
+
+
+class ServiceOrderIn(BaseModel):
+    """报修确认入参。
+
+    session_id  售后会话 id；
+    confirmed   必须为 True。docs/24 §3.4 要求显式确认字段，
+                不接受「会话里说过」这种隐式判断；默认 False 让漏传
+                的调用直接失败，而不是悄悄写一张工单。
+    """
+
+    session_id: str = Field(..., min_length=1, max_length=80)
+    confirmed: bool = False
+
+
+@router.get("/route")
+def route_api(q: str = Query(..., min_length=1, max_length=500)) -> dict:
+    """三流分派：shopping / aftersales / qa，供售后入口与排查使用。"""
+    return {"query": q, **routing.classify(q)}
+
+
+@router.post("/aftersales/sessions", status_code=201)
+def aftersales_create_api(x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """新建售后会话：返回 session_id、欢迎语与名下设备。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    return aftersales.create_session(user_id)
+
+
+@router.get("/aftersales/sessions/{session_id}")
+def aftersales_session_api(session_id: str,
+                           x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """读取售后会话与最近消息；不属于当前身份返回 404。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    found = aftersales.get_session(session_id, user_id)
+    if found is None:
+        raise HTTPException(404, "未找到这个售后会话")
+    return found
+
+
+@router.post("/aftersales/sessions/{session_id}/messages")
+def aftersales_message_api(session_id: str, body: AftersalesMessageIn,
+                           x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """推进一轮售后对话。
+
+    执行顺序固定：红线 → 设备确认 → 检索排障 → 报修草稿。
+    红线命中时不会返回任何步骤或出处，也不会写 svc_order。
+    """
+    user_id = identity.resolve_user_id(x_demo_user)
+    try:
+        result = aftersales.handle_message(session_id, user_id, body.message)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if result is None:
+        raise HTTPException(404, "未找到这个售后会话")
+    return result
+
+
+@router.post("/service-orders")
+def service_order_api(body: ServiceOrderIn,
+                      x_demo_user: str | None = Header(None, alias="X-Demo-User")) -> dict:
+    """用户显式确认后写维修工单；重复确认幂等返回同一张工单。"""
+    user_id = identity.resolve_user_id(x_demo_user)
+    try:
+        return aftersales.confirm_report(body.session_id, user_id, body.confirmed)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except aftersales.ConfirmationRequired as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except aftersales.TicketStateError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/compare")

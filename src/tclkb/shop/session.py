@@ -152,25 +152,37 @@ def _messages(cur, session_id: str, limit: int = 60) -> list[dict]:
     } for row in rows]
 
 
-def create_session(user_id: str = DEFAULT_USER_ID) -> dict:
-    """新建会话，写入一条欢迎语，返回会话 id 与空状态。
+DEFAULT_GREETING = (
+    "你好，我是导购助手。说说你想看什么家电、预算和尺寸，"
+    "我会只从在售商品和说明书参数里找答案，并标出出处。"
+)
+
+
+def create_session(user_id: str = DEFAULT_USER_ID, agent: str = "shopping",
+                   state: dict | None = None, greeting: str | None = None) -> dict:
+    """新建会话，写入一条欢迎语，返回会话 id 与初始状态。
+
+    参数：
+        user_id   会话归属的演示身份；
+        agent     'shopping'（默认，行为与 P3-C 完全一致）/ 'aftersales'；
+        state     初始状态；None 时用导购的空状态（保持旧调用方语义）；
+        greeting  欢迎语；None 时用导购默认话术。
 
     欢迎语也入库：前端刷新后用 GET 拉历史，能保持一致的首屏。
     """
     session_id = str(uuid.uuid4())
-    state = _empty_state()
+    state = dict(state) if state is not None else _empty_state()
+    greeting = greeting or DEFAULT_GREETING
     with pg.connect() as conn, conn.cursor() as cur:
         cur.execute("""
             INSERT INTO conv_session (id, user_id, agent, state)
-            VALUES (%s, %s, 'shopping', %s::jsonb)
-        """, (session_id, user_id, json.dumps(state, ensure_ascii=False)))
+            VALUES (%s, %s, %s, %s::jsonb)
+        """, (session_id, user_id, agent, json.dumps(state, ensure_ascii=False)))
         cur.execute("""
             INSERT INTO conv_message (session_id, role, content, payload)
             VALUES (%s, 'assistant', %s, %s::jsonb)
-        """, (session_id,
-              "你好，我是导购助手。说说你想看什么家电、预算和尺寸，"
-              "我会只从在售商品和说明书参数里找答案，并标出出处。",
-              json.dumps({"kind": "greeting"}, ensure_ascii=False)))
+        """, (session_id, greeting,
+              json.dumps({"kind": "greeting", "agent": agent}, ensure_ascii=False)))
         cur.execute("""
             SELECT id, role, content, payload, created_at
               FROM conv_message WHERE session_id = %s ORDER BY id
