@@ -214,8 +214,8 @@ class ShopPhase1Checks(unittest.TestCase):
         # shop_cart / shop_order 自 P5 起由交易写路径写入，不再要求全局为空
         # （本用例仍断言「只读请求前后行数不变」）。
         # crm_device 自 P6 起有 3 台演示设备（启动时幂等写入，不是只读请求造成的），
-        # 因此不再要求恒为空；shop_lead / svc_order 在 P7 / 用户确认报修前仍应为空。
-        self.assertTrue(all(after[t] == 0 for t in ("shop_lead", "svc_order")))
+        # shop_lead / svc_order 自 P7 / P6 起也有合法的演示写入路径，
+        # 因此都只看「只读请求前后行数不变」，不再要求全局为空。
 
     def test_08_categories_and_stats(self):
         client = self._client

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# P8 全套离线回归：按阶段串起所有确定性 check 脚本 + 两条端到端 + 前端构建。
+#
+# 只跑不依赖真实模型/云端 API 的套件；真实模型评测（step8_eval 等）需显式另行执行。
+# 任一环节失败，脚本继续跑完其余环节，最后统一返回非零退出码。
+#
+# 用法：
+#   bash scripts/check_all.sh
+#   PYTHON=/path/to/python bash scripts/check_all.sh   # 覆盖解释器
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+# 默认使用本项目唯一的 tclkb 环境；环境变量可覆盖，找不到时回落到 python3。
+PYTHON="${PYTHON:-/Users/fengjiabin/.workbuddy/binaries/python/envs/tclkb/bin/python3}"
+if [ ! -x "$PYTHON" ]; then
+  PYTHON="python3"
+fi
+
+export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+
+# 失败计数：0 表示全部通过。
+FAILED=0
+# 通过的环节数，用于最后汇总。
+PASSED=0
+
+# run <名称> <命令...>
+# 跑一个环节；成功 +1，失败只记数不中断，保证一轮看到所有问题。
+run() {
+  local name="$1"
+  shift
+  echo
+  echo "============================================================"
+  echo "▶ $name"
+  echo "============================================================"
+  if "$@"; then
+    PASSED=$((PASSED + 1))
+    echo "✔ $name"
+  else
+    FAILED=$((FAILED + 1))
+    echo "✘ $name"
+  fi
+}
+
+run "P1 商业数据底座" "$PYTHON" scripts/shop_check_phase1.py
+run "P3 导购 Agent" "$PYTHON" scripts/shop_check_phase3.py
+run "P3-C 多轮澄清" "$PYTHON" scripts/shop_check_phase3c.py
+run "P3-C+ 会话收口" "$PYTHON" scripts/shop_check_phase3cplus.py
+run "P4 场景与身份" "$PYTHON" scripts/shop_check_phase4.py
+run "P5 交易闭环" "$PYTHON" scripts/shop_check_phase5_write.py
+run "P6 售后 Agent" "$PYTHON" scripts/shop_check_phase6.py
+run "P7 门店与留资" "$PYTHON" scripts/shop_check_phase7.py
+run "MCP 工具服务" "$PYTHON" scripts/shop_check_mcp.py
+run "检索问答回归" "$PYTHON" scripts/step4_check_retrieval.py
+run "型号对比回归" "$PYTHON" scripts/step5_check_compare.py
+run "上传泛化回归" "$PYTHON" scripts/step7_check_generalization.py
+run "端到端：导购" "$PYTHON" scripts/e2e_shopping.py
+run "端到端：售后" "$PYTHON" scripts/e2e_aftersales.py
+
+# 前端构建：只在依赖已安装时执行；没有 node_modules 视为环境未准备，明确跳过。
+if [ -d "$ROOT/frontend/node_modules" ]; then
+  run "前端构建" npm --prefix frontend run build
+else
+  echo
+  echo "↷ 跳过前端构建：frontend/node_modules 不存在（先运行 npm install）"
+fi
+
+echo
+echo "============================================================"
+echo "汇总：$PASSED 个环节通过，$FAILED 个环节失败"
+echo "============================================================"
+if [ "$FAILED" -ne 0 ]; then
+  exit 1
+fi
