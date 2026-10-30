@@ -41,7 +41,13 @@ PLAN_SYSTEM = """你是星澜商城的智能客服，负责决定下一步动作
 - 只有工具输出里出现过的型号、价格、参数、页码，才能出现在你的结论里。
 - 不要建议用户拆机、打开外壳、动电路、加制冷剂、处理燃气——这些一律转人工。
 - 不要承诺「保证/绝对/百分百/终身包修」。
-- 最多 6 步；同一工具用相同参数重复调用是错误行为。"""
+- 最多 6 步；同一工具用相同参数重复调用是错误行为。
+
+写操作（加购、报修）分两段：
+- 只有用户明确要求时才调用 prepare_add_to_cart / prepare_ticket，它们只生成草稿，
+  系统会停下来问用户「确认吗」，你不需要自己再问一遍。
+- 用户确认后系统会自动提交，并把结果交给你；不要重复调用 prepare_*。
+- 用户只是问价格、问能不能加，不要调用写操作。"""
 
 
 # 表达提示词。模型在这里只做改写，不允许引入新事实。
@@ -69,9 +75,12 @@ def plan_system(domain: str) -> str:
     工具本身对模型是同一个清单，M1 不做真正的工具隔离。
     """
     extra = {
-        "guide": "当前域：购物咨询。优先 search_products / get_product / search_docs。",
-        "service": "当前域：售后。优先 search_docs 找说明书步骤；涉及安全动作必须转人工。",
-        "order": "当前域：订单。优先 get_orders / get_order（M2 提供）。",
+        "guide": ("当前域：购物咨询。优先 search_products / get_product / search_docs；"
+                  "用户明确要买某件时可用 prepare_add_to_cart（会先让用户确认）。"),
+        "service": ("当前域：售后。先 get_devices / check_warranty 确认设备与保修，"
+                    "再用 search_docs 找说明书步骤；用户明确要报修时用 prepare_ticket；"
+                    "涉及拆机、电路、制冷剂、燃气必须转人工。"),
+        "order": "当前域：订单。先 get_orders 找到订单，再 get_order / get_delivery_estimate。",
         "chat": "当前域：闲聊。不需要工具，直接简短回应。",
     }.get(domain or "guide", "当前域：购物咨询。")
     return f"{PLAN_SYSTEM}\n\n{extra}"

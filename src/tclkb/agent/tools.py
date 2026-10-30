@@ -187,6 +187,21 @@ def _evidence_for(tool: str, data: dict) -> list[dict]:
             "open_url": source.get("open_url"),
             "value": (source.get("text") or "")[:80],
         } for source in data.get("sources") or []]
+    # ---- M2：订单与设备 ----
+    # 订单类证据的 value 用订单号：回答里出现「SL2026…」时能回溯到查过的那笔单。
+    if tool in {"get_orders", "get_order"}:
+        orders = data.get("orders") if tool == "get_orders" else [data.get("order") or {}]
+        return [{"kind": "order", "value": order.get("order_no"),
+                 "title": order.get("status_text"),
+                 "model": None} for order in orders or [] if order.get("order_no")]
+    if tool == "get_delivery_estimate":
+        return [{"kind": "order", "value": data.get("order_no"),
+                 "title": data.get("estimate"), "model": None}] if data.get("order_no") else []
+    if tool in {"get_devices", "check_warranty"}:
+        devices = data.get("devices") if tool == "get_devices" else [data.get("device") or {}]
+        return [{"kind": "device", "model": item.get("model"),
+                 "value": f"保修至 {item.get('warranty_end')}" if item.get("warranty_end")
+                 else "保修信息未登记"} for item in devices or [] if item.get("model")]
     return []
 
 
@@ -284,6 +299,50 @@ class SelectCandidateArgs(BaseModel):
     """select_candidate 的入参：上一条搜索结果里的第几个候选（从 1 开始）。"""
 
     index: int = Field(..., ge=1, le=6, description="候选序号，从 1 开始")
+
+
+class ListOrdersArgs(BaseModel):
+    """get_orders 的入参：最近几笔 + 可选的订单状态过滤。"""
+
+    limit: int = Field(5, ge=1, le=10, description="返回最近的订单数")
+    status: str = Field("", max_length=20,
+                        description="状态过滤：created/paid/shipped/completed/cancelled，留空为全部")
+
+
+class OrderRefArgs(BaseModel):
+    """get_order / get_delivery_estimate 的入参：订单号或订单 id 二选一。"""
+
+    order_no: str = Field("", max_length=40, description="订单号，例如 SL20261030xxxx")
+    order_id: int | None = Field(None, gt=0, description="订单 id（工具返回里的 order_id）")
+
+
+class CheckWarrantyArgs(BaseModel):
+    """check_warranty 的入参：按型号或按序号定位设备，默认取第一台。"""
+
+    model: str = Field("", max_length=60, description="设备型号，例如 55T3E")
+    index: int = Field(0, ge=0, le=10, description="名下设备序号，从 1 开始；0 表示第一台")
+
+
+class PrepareAddToCartArgs(BaseModel):
+    """prepare_add_to_cart 的入参：商品与数量（数量默认 1）。"""
+
+    product_id: int | None = Field(None, gt=0, description="商品 id；与 model 二选一")
+    model: str = Field("", max_length=60, description="商品型号，如 55T3E")
+    quantity: int = Field(1, ge=1, le=10, description="数量")
+
+
+class PrepareTicketArgs(BaseModel):
+    """prepare_ticket 的入参：型号 + 故障现象（必填），可指定名下第几台设备。"""
+
+    model: str = Field("", max_length=60, description="要报修的型号，如 55T3E")
+    symptom: str = Field(..., min_length=2, max_length=200, description="故障现象，例如「不制冷」")
+    device_index: int = Field(0, ge=0, le=10, description="名下设备序号，从 1 开始；0 表示按型号匹配")
+
+
+class EscalateArgs(BaseModel):
+    """escalate_to_human 的入参：一句话说明为什么转人工。"""
+
+    reason: str = Field(..., min_length=2, max_length=120, description="转人工的原因")
 
 
 # ------------------------------------------------------------
@@ -457,6 +516,159 @@ def select_candidate(args: SelectCandidateArgs,
     return _call("get_product", {"product_id": int(candidate["product_id"])})
 
 
+# ------------------------------------------------------------
+# M2：订单 / 设备只读工具 + 两阶段写操作
+# ------------------------------------------------------------
+
+def _respond(tool: str, data: dict, *, started: float, ok: bool = True,
+             error: dict | None = None, is_mock: bool = True) -> str:
+    """把业务数据包成信封并序列化（新工具的公共出口，减少重复）。
+
+    证据统一由 ``_evidence_for`` 从 data 里抽，保证「前端展示的依据」
+    与「verify 校验的证据」来自同一处。
+    """
+    return json.dumps(envelope(tool=tool, ok=ok, data=data,
+                               evidence=_evidence_for(tool, data) if ok else [],
+                               error=error, started=started, is_mock=is_mock),
+                      ensure_ascii=False)
+
+
+def get_orders(args: ListOrdersArgs, state: Annotated[dict, InjectedState]) -> str:
+    """列出当前用户最近订单：订单号、状态、金额、商品。
+
+    什么时候该用：用户问「我的订单到哪了」「最近买了什么」。
+    什么时候不该用：还没登录/没有订单时不要反复查（返回 not_found 就停）。
+    """
+    from . import actions
+
+    started = time.perf_counter()
+    user_id = str(state.get("user_id") or "")
+    data = actions.list_orders(user_id, limit=args.limit, status=args.status)
+    if not data.get("orders"):
+        return _respond("get_orders", data, started=started, ok=False, error={
+            "code": "not_found",
+            "message": "当前身份名下没有订单（演示环境未登录时没有订单数据）",
+        })
+    return _respond("get_orders", data, started=started)
+
+
+def get_order(args: OrderRefArgs, state: Annotated[dict, InjectedState]) -> str:
+    """按订单号或订单 id 查一笔订单的详情（含商品明细与状态）。
+
+    只查当前身份名下的订单：别的账号的订单号查不到，也不会泄露「存在」。
+    """
+    from . import actions
+
+    started = time.perf_counter()
+    reference = args.order_no or (str(args.order_id) if args.order_id else "")
+    order = actions.find_order(str(state.get("user_id") or ""), reference)
+    if order is None:
+        return _respond("get_order", {}, started=started, ok=False, error={
+            "code": "not_found", "message": f"没有找到订单 {reference or '（未提供订单号）'}",
+        })
+    return _respond("get_order", {"order": order}, started=started)
+
+
+def get_delivery_estimate(args: OrderRefArgs, state: Annotated[dict, InjectedState]) -> str:
+    """给出某笔订单的配送时效判断（演示数据，必须如实说明是 mock）。
+
+    时效来自状态映射表，不承诺具体时点——承诺话术会被证据校验拒掉。
+    """
+    from . import actions
+
+    started = time.perf_counter()
+    reference = args.order_no or (str(args.order_id) if args.order_id else "")
+    order = actions.find_order(str(state.get("user_id") or ""), reference)
+    if order is None:
+        return _respond("get_delivery_estimate", {}, started=started, ok=False, error={
+            "code": "not_found", "message": f"没有找到订单 {reference or '（未提供订单号）'}",
+        })
+    return _respond("get_delivery_estimate", actions.delivery_estimate(order),
+                    started=started)
+
+
+def get_devices(state: Annotated[dict, InjectedState]) -> str:
+    """列出名下已登记的设备（型号、序列号、购买日期、保修截止）。
+
+    售后场景的第一步：先知道用户有哪些设备，再谈保修与报修。
+    """
+    from . import actions
+
+    started = time.perf_counter()
+    data = actions.list_devices(str(state.get("user_id") or ""))
+    if not data.get("devices"):
+        return _respond("get_devices", data, started=started, ok=False, error={
+            "code": "not_found",
+            "message": "名下还没有登记设备；可以直接说型号，我按型号帮你查",
+        })
+    return _respond("get_devices", data, started=started)
+
+
+def check_warranty(args: CheckWarrantyArgs, state: Annotated[dict, InjectedState]) -> str:
+    """查某台设备的保修状态：保修截止日、剩余天数、是否在保内。
+
+    用户问「还在保修吗」「过保了吗」时用；只回答工具给出的日期与天数。
+    """
+    from . import actions
+
+    started = time.perf_counter()
+    device = actions.find_device(str(state.get("user_id") or ""), model=args.model,
+                                 index=args.index)
+    if device is None:
+        return _respond("check_warranty", {}, started=started, ok=False, error={
+            "code": "not_found",
+            "message": f"名下没有找到 {args.model or '该'} 设备",
+        })
+    return _respond("check_warranty", {
+        "device": device,
+        "warranty_end": device.get("warranty_end"),
+        "days_left": device.get("days_left"),
+        "in_warranty": device.get("in_warranty"),
+    }, started=started)
+
+
+def prepare_add_to_cart(args: PrepareAddToCartArgs,
+                        state: Annotated[dict, InjectedState]) -> str:
+    """准备加购：只校验商品与库存，返回待确认草稿（不写购物车）。
+
+    真正写入要等用户点「确认」，由图的 commit 节点完成；
+    模型调用这个工具只代表「我想加这件」，不代表「已经加了」。
+    """
+    from . import actions
+
+    return json.dumps(actions.prepare_add_to_cart(
+        user_id=str(state.get("user_id") or ""),
+        product_id=args.product_id, model=args.model, quantity=args.quantity),
+        ensure_ascii=False)
+
+
+def prepare_ticket(args: PrepareTicketArgs,
+                   state: Annotated[dict, InjectedState]) -> str:
+    """准备报修：校验收敛信息并生成工单草稿（不写 svc_order）。
+
+    故障描述必填：没有描述就建单，师傅上门也无从下手。
+    """
+    from . import actions
+
+    return json.dumps(actions.prepare_ticket(
+        user_id=str(state.get("user_id") or ""),
+        model=args.model, symptom=args.symptom, device_index=args.device_index),
+        ensure_ascii=False)
+
+
+def escalate_to_human(args: EscalateArgs, state: Annotated[dict, InjectedState]) -> str:
+    """转人工：返回固定话术，结束本轮（不落库、不调用其它工具）。
+
+    为什么是工具而不是节点：模型需要能主动判断「我答不了」；
+    但话术是固定的，所以它不进证据校验，也不会被模型改写。
+    """
+    started = time.perf_counter()
+    text = ("这个问题需要人工客服进一步处理。已经为你记录，"
+            f"人工同事会尽快联系你（{args.reason[:40]}）。")
+    return _respond("escalate_to_human", {"text": text, "reason": args.reason},
+                    started=started, is_mock=False)
+
+
 def _adapt(model_cls: type[BaseModel], fn: Any):
     """把「接收 pydantic 模型」的实现函数适配成 LangChain 工具函数。
 
@@ -486,6 +698,58 @@ def build_tools() -> list[StructuredTool]:
                       state: Annotated[dict, InjectedState]) -> str:
         """同上：state 由 ToolNode 注入，不进入给模型看的 schema。"""
         return ask_user(AskUserArgs(question=question, options=options), state)
+
+    # ---- M2 工具：订单 / 设备 / 写操作 / 转人工 ----
+    # 这六个都依赖身份，所以签名里显式带 state（InjectedState 由 ToolNode 注入）。
+    def get_orders_tool(limit: int = 5, status: str = "",
+                        state: Annotated[dict, InjectedState] = None) -> str:
+        """订单列表：limit 条数、status 过滤。"""
+        return get_orders(ListOrdersArgs(limit=limit, status=status), state)
+
+    def get_order_tool(order_no: str = "", order_id: int | None = None,
+                       state: Annotated[dict, InjectedState] = None) -> str:
+        """订单详情：订单号或 id 二选一。"""
+        return get_order(OrderRefArgs(order_no=order_no, order_id=order_id), state)
+
+    def get_delivery_estimate_tool(order_no: str = "", order_id: int | None = None,
+                                   state: Annotated[dict, InjectedState] = None) -> str:
+        """配送时效：订单号或 id 二选一。"""
+        return get_delivery_estimate(OrderRefArgs(order_no=order_no, order_id=order_id),
+                                     state)
+
+    def get_devices_tool(state: Annotated[dict, InjectedState] = None) -> str:
+        """名下设备：无参数，身份从 state 读。
+
+        ⚠️ 注册时不要传 args_schema：LangChain 依据入参模型的字段判断哪些参数
+        由框架注入，入参模型一个字段都没有时注入会整个跳过，state 拿到 None
+        （真实踩过：这里抛 AttributeError）。无参工具交给框架从签名推导。
+        """
+        return get_devices(state)
+
+    def check_warranty_tool(model: str = "", index: int = 0,
+                            state: Annotated[dict, InjectedState] = None) -> str:
+        """保修查询：型号或序号。"""
+        return check_warranty(CheckWarrantyArgs(model=model, index=index), state)
+
+    def prepare_add_to_cart_tool(product_id: int | None = None, model: str = "",
+                                 quantity: int = 1,
+                                 state: Annotated[dict, InjectedState] = None) -> str:
+        """加购第一段：只生成草稿，等用户确认。"""
+        return prepare_add_to_cart(
+            PrepareAddToCartArgs(product_id=product_id, model=model, quantity=quantity),
+            state)
+
+    def prepare_ticket_tool(model: str = "", symptom: str = "", device_index: int = 0,
+                            state: Annotated[dict, InjectedState] = None) -> str:
+        """报修第一段：只生成草稿，等用户确认。"""
+        return prepare_ticket(
+            PrepareTicketArgs(model=model, symptom=symptom, device_index=device_index),
+            state)
+
+    def escalate_to_human_tool(reason: str,
+                               state: Annotated[dict, InjectedState] = None) -> str:
+        """转人工：固定话术收尾。"""
+        return escalate_to_human(EscalateArgs(reason=reason), state)
 
     return [
         StructuredTool.from_function(
@@ -518,6 +782,47 @@ def build_tools() -> list[StructuredTool]:
             description=("信息不足时向用户提一个问题并结束本轮。"
                          "缺品类或缺关键规格时用；能直接回答时不要用。"),
             args_schema=AskUserArgs),
+        # ---- M2：订单 ----
+        StructuredTool.from_function(
+            get_orders_tool, name="get_orders",
+            description=("列出当前用户最近订单（订单号、状态、金额）。"
+                         "用户问「我的订单到哪了」时先用它，不要猜订单号。"),
+            args_schema=ListOrdersArgs),
+        StructuredTool.from_function(
+            get_order_tool, name="get_order",
+            description=("按订单号或订单 id 读取一笔订单详情。"
+                         "已知订单号时用；不知道订单号先用 get_orders。"),
+            args_schema=OrderRefArgs),
+        StructuredTool.from_function(
+            get_delivery_estimate_tool, name="get_delivery_estimate",
+            description=("按订单状态给出配送时效（演示数据）。"
+                         "只能基于订单状态解释，不要承诺具体送达时间。"),
+            args_schema=OrderRefArgs),
+        # ---- M2：售后 ----
+        StructuredTool.from_function(
+            get_devices_tool, name="get_devices",
+            description=("列出用户名下已登记的设备与保修截止日。"
+                         "售后问题先查设备；用户已知型号时也可以直接用 check_warranty。")),
+        StructuredTool.from_function(
+            check_warranty_tool, name="check_warranty",
+            description=("查某台设备的保修状态（截止日与剩余天数）。"
+                         "只复述工具返回的日期，不要自己推算保修政策。"),
+            args_schema=CheckWarrantyArgs),
+        # ---- M2：写操作（第一段）与转人工 ----
+        StructuredTool.from_function(
+            prepare_add_to_cart_tool, name="prepare_add_to_cart",
+            description=("准备把某件商品加入购物车，返回待确认信息——真正写入要等用户确认。"
+                         "用户明确说「加入购物车」时用；只是询价时不要用。"),
+            args_schema=PrepareAddToCartArgs),
+        StructuredTool.from_function(
+            prepare_ticket_tool, name="prepare_ticket",
+            description=("准备报修工单（型号 + 故障现象），返回待确认信息——"
+                         "真正建单要等用户确认。用户明确要求报修时用。"),
+            args_schema=PrepareTicketArgs),
+        StructuredTool.from_function(
+            escalate_to_human_tool, name="escalate_to_human",
+            description=("转人工客服：当问题超出知识库与工具能力、或用户明确要求人工时用。"),
+            args_schema=EscalateArgs),
     ]
 
 
@@ -529,6 +834,14 @@ TOOL_LABELS: dict[str, str] = {
     "search_docs": "检索说明书",
     "select_candidate": "定位候选",
     "ask_user": "向你确认",
+    "get_orders": "查询订单",
+    "get_order": "读取订单",
+    "get_delivery_estimate": "查询配送时效",
+    "get_devices": "查询名下设备",
+    "check_warranty": "查询保修",
+    "prepare_add_to_cart": "准备加购",
+    "prepare_ticket": "准备报修",
+    "escalate_to_human": "转人工",
 }
 
 
@@ -553,6 +866,17 @@ def summarize_args(name: str, args: dict) -> str:
     if name in {"get_product", "select_candidate"}:
         value = args.get("model") or args.get("product_id") or args.get("index")
         return f"{TOOL_LABELS.get(name, name)} {value}" if value else TOOL_LABELS.get(name, name)
+    if name in {"get_order", "get_delivery_estimate"}:
+        value = args.get("order_no") or args.get("order_id")
+        return f"{TOOL_LABELS.get(name, name)} {value}" if value else TOOL_LABELS.get(name, name)
+    if name == "check_warranty":
+        return f"查询保修 {args.get('model') or '第一台设备'}"
+    if name == "prepare_add_to_cart":
+        return f"准备加购 {args.get('model') or args.get('product_id') or ''}".strip()
+    if name == "prepare_ticket":
+        return f"准备报修 {args.get('model') or ''}：{str(args.get('symptom') or '')[:20]}"
+    if name == "escalate_to_human":
+        return "转人工客服"
     return TOOL_LABELS.get(name, name)
 
 
@@ -577,4 +901,34 @@ def summarize_result(observation: dict) -> str:
         return f"命中 {data.get('total', 0)} 段原文"
     if tool == "ask_user":
         return "等你补充信息"
+    if tool == "get_orders":
+        return f"最近 {len(data.get('orders') or [])} 笔订单"
+    if tool == "get_order":
+        order = data.get("order") or {}
+        return f"{order.get('order_no')} · {order.get('status_text') or order.get('status')}"
+    if tool == "get_delivery_estimate":
+        return str(data.get("estimate") or "已给出时效判断")
+    if tool == "get_devices":
+        return f"名下 {len(data.get('devices') or [])} 台设备"
+    if tool == "check_warranty":
+        device = data.get("device") or {}
+        return f"{device.get('model')} · " + (
+            "保内" if data.get("in_warranty") else "已过保")
+    if tool == "prepare_add_to_cart":
+        return "已准备，等待确认"
+    if tool == "prepare_ticket":
+        return "报修草稿已生成，等待确认"
+    if tool in {"commit_add_to_cart", "commit_ticket", "commit"}:
+        action = data.get("action")
+        if action == "cancelled":
+            return "已取消"
+        if action == "duplicate":
+            return "已提交过，没有重复执行"
+        if action == "service_ticket":
+            return f"已建单 {data.get('order_no') or ''}".strip()
+        if action == "add_to_cart":
+            return f"已加入购物车（共 {data.get('total_quantity') or 0} 件）"
+        return "已提交" if observation.get("ok", True) else "提交失败"
+    if tool == "escalate_to_human":
+        return "已转人工"
     return "完成"

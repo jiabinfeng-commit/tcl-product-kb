@@ -9,9 +9,22 @@
 
 import { computed, ref } from 'vue'
 import { agentApi } from './api'
+import { writeCartToken } from './cartToken'
+import { refreshCart } from './demoStore'
 
 /** sessionStorage 的键：刷新页面后靠它恢复同一个会话。 */
 const SESSION_KEY = 'xl_agent_session'
+
+/**
+ * 提交类步骤的显示名。
+ * 这类结果由图的 commit 节点直接产出，没有经过 plan，所以只有 tool.result、
+ * 没有配对的 tool.call；前端要自己补一行，否则用户点完确认看不到任何反馈。
+ */
+const COMMIT_LABELS = {
+  commit_add_to_cart: '提交加购',
+  commit_ticket: '提交报修',
+  commit: '提交确认',
+}
 
 /**
  * 把 SSE 文本块解析成 {event, data} 列表。
@@ -128,6 +141,7 @@ export function useAgentChat() {
    *   tool.result  → 对应行填结果
    *   answer.delta → 追加正文
    *   answer.final → 写入依据与是否降级
+   *   confirm.request → 在气泡下方挂「确认 / 取消」两个按钮
    *   error        → 显示错误文案，气泡标记失败
    */
   async function send(text) {
@@ -135,6 +149,9 @@ export function useAgentChat() {
     if (!content || busy.value) return
     error.value = ''
     await ensureSession()
+    // 上一轮挂着的确认按钮一律撤掉：图里同一时刻只可能停在一个闸门上，
+    // 留着旧按钮会让用户点到已经失效的草稿。
+    messages.value.forEach((item) => { item.confirm = null })
     messages.value.push({ id: nextId(), role: 'user', text: content, evidence: [], tools: [] })
     const reply = {
       id: nextId(), role: 'assistant', text: '', evidence: [], tools: [],
@@ -150,8 +167,16 @@ export function useAgentChat() {
             result: '', ok: true, done: false,
           })
         } else if (event === 'tool.result') {
-          const line = reply.tools.find((item) => item.id === data.id)
-            || reply.tools[reply.tools.length - 1]
+          let line = reply.tools.find((item) => item.id === data.id)
+          if (!line && COMMIT_LABELS[data.tool]) {
+            // 提交步骤：没有对应的 tool.call，按 tool 名补一行
+            line = {
+              id: data.id, name: data.tool, summary: COMMIT_LABELS[data.tool],
+              result: '', ok: true, done: false,
+            }
+            reply.tools.push(line)
+          }
+          if (!line) line = reply.tools[reply.tools.length - 1]
           if (line) {
             line.result = data.summary
             line.ok = Boolean(data.ok)
@@ -163,6 +188,17 @@ export function useAgentChat() {
           reply.text = data.text || reply.text
           reply.evidence = data.evidence || []
           reply.degraded = Boolean(data.degraded)
+          // 新建购物车时后端会把令牌放在 answer.final 里；
+          // 存下来并刷新角标，否则用户确认加购后导航栏还是 0。
+          if (data.cart_token) {
+            writeCartToken(data.cart_token)
+            refreshCart().catch(() => {})
+          }
+        } else if (event === 'confirm.request') {
+          // 草稿只存在于图状态里：前端拿到的只有「问什么」，没有令牌，
+          // 也就不可能绕过确认直接提交。
+          reply.confirm = { kind: data.kind, summary: data.summary, ask: data.ask }
+          reply.text = data.ask || reply.text
         } else if (event === 'error') {
           reply.text = reply.text || data.message || '这次回答失败了，请再试一次。'
           reply.failed = true

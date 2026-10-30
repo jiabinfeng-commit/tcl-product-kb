@@ -48,6 +48,18 @@ async function quick(text) {
   await submit()
 }
 
+/**
+ * 点「确认 / 取消」：本质上还是发一句用户消息。
+ * 为什么不做成专用接口：确认必须走同一张图，图才知道草稿长什么样；
+ * 另开接口就等于给前端开了一条能直接写库的路。
+ */
+async function decide(word) {
+  if (props.chat.busy.value) return
+  draft.value = ''
+  await props.chat.send(word)
+  await scrollToBottom()
+}
+
 /** Enter 发送、Shift+Enter 换行：与常见客服窗口一致。 */
 function onKeydown(event) {
   if (event.key === 'Enter' && !event.shiftKey) {
@@ -122,6 +134,34 @@ onMounted(async () => {
         <p v-if="message.pending && !message.text" class="agent-bubble agent-bubble-wait">
           正在查询…
         </p>
+
+        <!-- 确认闸门：写操作只到这里为止，按钮点的还是「发一句话」，
+             真正的提交在同一张图的 commit 节点里，前端拿不到草稿令牌 -->
+        <!-- 正文里已经有一句「要把它加入购物车吗？…」，卡片只放按钮，不再重复一遍 -->
+        <div
+          v-if="message.confirm"
+          class="agent-confirm"
+          :aria-label="message.confirm.summary"
+        >
+          <div class="agent-confirm-actions">
+            <button
+              type="button"
+              class="agent-confirm-ok"
+              :disabled="chat.busy.value"
+              @click="decide('确认')"
+            >
+              确认
+            </button>
+            <button
+              type="button"
+              class="agent-confirm-cancel"
+              :disabled="chat.busy.value"
+              @click="decide('取消')"
+            >
+              取消
+            </button>
+          </div>
+        </div>
 
         <details v-if="message.evidence?.length" class="agent-evidence">
           <summary>依据（{{ message.evidence.length }} 条）</summary>
@@ -326,6 +366,44 @@ onMounted(async () => {
   margin: 0;
   font-size: 11.5px;
   color: #8a6d3b;
+}
+
+/* 确认闸门：跟着助手气泡走，宽度与气泡一致，不像输入框那样撑满 */
+.agent-confirm {
+  display: inline-flex;
+  padding: 10px 12px;
+  border: 1px solid var(--xl-line, #e2e5eb);
+  border-radius: 12px;
+  background: #f5f8ff;
+}
+
+.agent-confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.agent-confirm-actions button {
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.agent-confirm-ok {
+  border: 1px solid var(--xl-blue, #1a5cff);
+  background: var(--xl-blue, #1a5cff);
+  color: #fff;
+}
+
+.agent-confirm-cancel {
+  border: 1px solid var(--xl-line, #e2e5eb);
+  background: #fff;
+  color: var(--xl-muted, #6b7688);
+}
+
+.agent-confirm-actions button:disabled {
+  opacity: .55;
+  cursor: default;
 }
 
 .agent-input {

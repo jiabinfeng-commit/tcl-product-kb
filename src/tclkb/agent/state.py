@@ -43,6 +43,10 @@ class AgentState(TypedDict, total=False):
         verify_note    上次校验失败原因（重写反馈）
         verify_retry   已重写次数
         direct_answer  True 表示 answer 是固定模板，不走证据校验
+        cart_token     浏览器带来的购物车令牌（M2 加购用；服务端注入）
+        confirmation   用户对 pending_action 的决定：confirm / cancel
+        committed      本轮已提交过的动作令牌，重复 resume 不再执行第二次
+        confirm_request 暂停那一轮要发给前端的确认卡片（标题 + 问题）
     """
 
     # add_messages：相同 id 的消息覆盖而不是重复追加，checkpointer 恢复时才不会出现重影。
@@ -61,9 +65,14 @@ class AgentState(TypedDict, total=False):
     verify_note: str
     verify_retry: int
     direct_answer: bool
+    cart_token: str
+    confirmation: str
+    committed: list[str]
+    confirm_request: dict[str, Any] | None
 
 
-def initial_state(message: str, *, user_id: str, turn_id: str, domain: str = "") -> dict:
+def initial_state(message: str, *, user_id: str, turn_id: str, domain: str = "",
+                  cart_token: str = "") -> dict:
     """构造一轮的初始状态。
 
     只填「本轮必须重置」的字段：step_count=0、observations=[]、retry 归零。
@@ -84,4 +93,8 @@ def initial_state(message: str, *, user_id: str, turn_id: str, domain: str = "")
         "verify_note": "",
         "verify_retry": 0,
         "direct_answer": False,
+        "cart_token": cart_token,
+        "confirmation": "",
+        "committed": [],
+        "confirm_request": None,
     }

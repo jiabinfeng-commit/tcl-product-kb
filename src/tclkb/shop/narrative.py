@@ -45,6 +45,11 @@ MODEL_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:[A-Za-z]{1,4}\d{2,}[A-Za-z0-9]*"
     r"|\d{2,}[A-Za-z]{1,4}[A-Za-z0-9]*)")
 
+# 订单号 / 序列号不是型号：两三个字母打头 + 一长串数字（SO2026103…、SN00002301）。
+# 它们会被型号正则误抓成「型号」，所以单独放行；其中的数字仍要能在证据里溯源，
+# 编造一个订单号依然过不了校验。
+REFERENCE_CODE_RE = re.compile(r"^[A-Z]{2,3}\d{8,}$")
+
 # 「第 24 页」这种页码引用；校验时必须能在证据里找到同一页。
 PAGE_RE = re.compile(r"第\s*(\d+)\s*页")
 
@@ -206,6 +211,9 @@ def _valid_guide_reply(reply: str, evidence: dict) -> bool:
         # 「20w」「1080P」这类「数字 + 单位」不是型号，跳过型号校验；
         # 其中的数字稍后仍要能在证据里找到，不会被放行。
         if re.fullmatch(r"\d+(?:\.\d+)?[A-Za-z]{1,2}", token):
+            continue
+        # 订单号、序列号同理：不是型号，放行；数字部分下面照常校验。
+        if REFERENCE_CODE_RE.fullmatch(upper):
             continue
         return False
 

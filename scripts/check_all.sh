@@ -55,6 +55,7 @@ run "P7 门店与留资" "$PYTHON" scripts/shop_check_phase7.py
 run "有依据生成层" "$PYTHON" scripts/shop_check_narrative.py
 run "MCP 工具服务" "$PYTHON" scripts/shop_check_mcp.py
 run "P10 Agent 图与证据闭包" "$PYTHON" scripts/agent_check_graph.py
+run "P10 断点恢复与确认闸门" "$PYTHON" scripts/agent_check_resume.py
 run "检索问答回归" "$PYTHON" scripts/step4_check_retrieval.py
 run "型号对比回归" "$PYTHON" scripts/step5_check_compare.py
 run "上传泛化回归" "$PYTHON" scripts/step7_check_generalization.py

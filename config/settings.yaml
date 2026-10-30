@@ -68,7 +68,7 @@ agent:
   # 空串表示沿用 models.generator；决策/表达分模型时只改这里，代码不动
   model_decision: ""
   model_compose: ""
-  checkpoint: memory        # memory（M1）| postgres（M2，需先跑 migrate_p10.py）
+  checkpoint: postgres      # memory（M1）| postgres（M2，需先跑 migrate_p10.py）
   checkpoint_retention_days: 7   # checkpoint 清理窗口，conv_* 长期保留
 
 # ---------- 检索 ----------

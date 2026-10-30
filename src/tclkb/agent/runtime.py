@@ -69,6 +69,77 @@ def _dsn() -> str:
     return info.dsn(pg._password())  # noqa: SLF001 - 复用同一处密码读取逻辑
 
 
+# 确认/取消的判定词表。只用于图处于暂停态时解读用户这句话的意思：
+#   · 命中取消词 → 取消；命中确认词 → 提交；都不是 → 视为「取消并重新提问」
+# 整句判定用的短语：去掉标点与空格后「完全相等」才算命中。
+# 为什么不用子串匹配「好」「对」这类单字：用户说「你好」「这款好在哪」都会被误判成确认，
+# 而确认闸门后面是真写库，误判一次就是多下一单。
+STRICT_CONFIRM = ("确认", "确定", "好", "好的", "好吧", "行", "可以", "是", "是的", "对",
+                  "嗯", "没问题", "同意", "ok", "okay", "提交", "下单", "加吧", "报修吧")
+STRICT_CANCEL = ("取消", "不要", "不要了", "不用", "不用了", "算了", "先不", "别", "否",
+                 "不对", "不是", "不确认", "不确定", "不行", "不可以")
+# 句子里出现就算取消：否定优先，宁可让用户重说一遍，也不能把「不要」当确认。
+CANCEL_PHRASES = ("不要了", "取消", "算了", "不用了", "先不", "别加", "不确认", "不确定",
+                  "不是这个", "不对")
+# 句子里出现就算确认，但只对短句生效：避免「怎么提交订单」被当成「提交」。
+CONFIRM_PHRASES = ("确认", "确定", "同意", "帮我加", "加吧", "下单吧", "报修吧")
+# 整句确认的长度上限：只有「一句话就是在表态」才允许真正提交。
+# 定在 6 是因为「好的帮我加吧」正好 6 个字，而「算了，先说说保修多久」有 11 个字——
+# 后者虽然命中取消词，但用户其实在问新问题，必须按改口处理。
+MAX_CONFIRM_LEN = 6
+
+
+def _interrupt_of(snapshot: Any) -> dict | None:
+    """从图快照里取确认闸门的载荷；没有暂停返回 None。
+
+    LangGraph 把它挂在 ``snapshot.tasks[*].interrupts[*].value``；不同小版本
+    字段位置偶有差异，所以全部用 getattr 兜底，取不到就当没暂停。
+    """
+    for task in getattr(snapshot, "tasks", ()) or ():
+        for item in getattr(task, "interrupts", ()) or ():
+            value = getattr(item, "value", None)
+            if isinstance(value, dict):
+                return value
+    return None
+
+
+def _normalize_reply(text: str) -> str:
+    """去掉空白与标点，供整句比对使用（「好的。」与「好的」应等价）。"""
+    value = (text or "").strip().lower()
+    for char in " \t\r\n，。！？!?、,.~～…·:：;；":
+        value = value.replace(char, "")
+    return value
+
+
+def confirmation_decision(text: str) -> str | None:
+    """解读用户对确认卡片的回答：confirm / cancel / None（说了别的事）。
+
+    判断顺序：整句取消 → 句内否定 → 整句确认 → 短句确认。
+    先判取消，是因为用户说「不要了，取消」时不能因为句子里含有别的词就落到 None。
+    """
+    value = _normalize_reply(text)
+    if not value:
+        return None
+    if value in STRICT_CANCEL:
+        return "cancel"
+    if any(phrase in value for phrase in CANCEL_PHRASES):
+        return "cancel"
+    if value in STRICT_CONFIRM:
+        return "confirm"
+    if len(value) <= MAX_CONFIRM_LEN and any(phrase in value for phrase in CONFIRM_PHRASES):
+        return "confirm"
+    return None
+
+
+def is_bare_reply(text: str) -> bool:
+    """这句话是不是「只在表态」：短到不可能夹带新问题。
+
+    提交与撤销只认这种短句。写操作误判一次就是多下一单，
+    宁可让用户把要求再说一遍，也不要把长句里的取消词当成闸门命令。
+    """
+    return len(_normalize_reply(text)) <= MAX_CONFIRM_LEN
+
+
 class AgentRuntime:
     """一张图 + 一个会话存储，进程内单例。
 
@@ -130,9 +201,15 @@ class AgentRuntime:
         if config.checkpoint != "postgres":
             return InMemorySaver()
         try:
+            import psycopg
             from langgraph.checkpoint.postgres import PostgresSaver
 
-            saver = PostgresSaver.from_conn_string(_dsn())
+            # 显式建长连接并自己持有：from_conn_string 是上下文管理器，
+            # 出了 with 就断开，checkpointer 会在下一次请求时报连接已关闭。
+            # autocommit=True 是 PostgresSaver 的要求（它自己管理事务边界）。
+            conn = psycopg.connect(_dsn(), autocommit=True)
+            saver = PostgresSaver(conn)
+            # setup() 建 checkpoint_* 四张表（幂等，可重复执行）。
             saver.setup()
             return saver
         except Exception as exc:  # noqa: BLE001 - 降级而不是阻断
@@ -197,11 +274,16 @@ class AgentRuntime:
 
     # ---------------- 一轮对话 ----------------
 
-    def iter_turn(self, session_id: str, message: str, user_id: str) -> Iterator[tuple[str, dict]]:
+    def iter_turn(self, session_id: str, message: str, user_id: str,
+                  cart_token: str = "") -> Iterator[tuple[str, dict]]:
         """跑一轮，产出 (事件名, 载荷)。
 
-        顺序：turn.start → (红色拦截 | 图事件) → answer.delta… → answer.final → turn.end。
+        顺序：turn.start → (红线拦截 | 图事件) → answer.delta… → answer.final → turn.end。
         这里不写 HTTP，纯迭代器，方便 API 层、测试和离线回放共用。
+
+        M2 起多了一种入口状态：上一轮停在确认闸门（interrupt）时，
+        这句话要么是「确认/取消」，要么是用户改了口。前两种直接恢复图，
+        最后一种先静默取消旧动作，再按新问题跑一轮。
         """
         started = time.perf_counter()
         session = self.get_session(session_id, user_id)
@@ -218,6 +300,8 @@ class AgentRuntime:
 
         turn_id = uuid.uuid4().hex
         thread_id = session["thread_id"]
+        config = {"configurable": {"thread_id": thread_id},
+                  "recursion_limit": self.config.recursion_limit}
         yield events.TURN_START, {"turn_id": turn_id, "session_id": session_id}
 
         # ---- 图外守卫：红线不进图、不调模型（docs/31 §9） ----
@@ -233,21 +317,54 @@ class AgentRuntime:
             self._project(session_id, turn_id, text, handoff, [], steps=0, degraded=False)
             return
 
-        # ---- 跑图 ----
-        final_observations: list[dict] = []
-        final_answer = ""
-        final_steps = 0
-        final_degraded = False
-        final_note = ""
-        for event_name, payload in self._stream_graph(thread_id, text, user_id, turn_id):
-            if event_name == "__state__":
-                final_answer = payload["answer"]
-                final_observations = payload["observations"]
-                final_steps = payload["steps"]
-                final_degraded = payload["degraded"]
-                final_note = payload.get("verify_note", "")
-                continue
+        events_out: list[tuple[str, dict]] = []
+        summary: dict = {}
+        pending = self._pending_interrupt(config)
+        decision = confirmation_decision(text)
+        # 整句就是一句「确认/取消」吗？只有这种短句才会真正提交或撤销；
+        # 夹带了别的问题（「算了，先说说保修」）一律按改口处理。
+        brief = is_bare_reply(text)
+
+        # ---- 没有待确认动作却回了「确认 / 取消」：上一步已经处理完了 ----
+        # 为什么在进图前拦下：这时图里没有草稿，模型只能靠猜；真实模型会答出
+        # 「麻烦把型号再发一下」这类与事实相反的话。确定性回答既便宜又不会说错。
+        if pending is None and decision is not None and brief:
+            note = ("这一步已经处理完了，没有重复提交。还需要我做别的吗？"
+                    if decision == "confirm" else "当前没有等你确认的操作。需要我做点什么？")
+            yield events.PHASE, {"name": "thinking"}
+            yield events.ANSWER_FINAL, {
+                "text": note, "evidence": [], "compose": "fallback",
+                "degraded": False, "notice": self._demo_notice(),
+                "verify_note": "", "confirm": None, "cart_token": cart_token,
+            }
+            yield events.TURN_END, {"turn_id": turn_id, "steps": 0,
+                                    "latency_ms": int((time.perf_counter() - started) * 1000)}
+            self._project(session_id, turn_id, text, note, [], steps=0, degraded=False)
+            return
+
+        if pending is not None:
+            if decision is None or not brief:
+                # 用户没说「确认/取消」，或者一边说「算了」一边问了新问题：
+                # 先静默取消旧动作（不发事件），再把这句话当成普通问题跑一轮。
+                # 取消这轮的回答不展示，避免两段回答互相打断。
+                self._run(config, turn_id, user_id, cart_token, resume="cancel")
+            else:
+                events_out, summary = self._run(config, turn_id, user_id, cart_token,
+                                                resume=decision)
+
+        if not events_out:
+            # 普通一轮（含「静默取消后重新提问」）：新的用户消息进 state.messages。
+            events_out, summary = self._run(config, turn_id, user_id, cart_token,
+                                            message=text)
+
+        for event_name, payload in events_out:
             yield event_name, payload
+
+        final_answer = summary.get("answer") or ""
+        final_observations = summary.get("observations") or []
+        final_steps = int(summary.get("steps") or 0)
+        final_degraded = bool(summary.get("degraded"))
+        final_note = str(summary.get("verify_note") or "")
 
         for chunk in events.chunk_text(final_answer):
             yield events.ANSWER_DELTA, {"text": chunk}
@@ -259,6 +376,10 @@ class AgentRuntime:
             "degraded": final_degraded,
             "notice": self._demo_notice(),
             "verify_note": final_note,
+            # 待确认动作：前端据此渲染「确认 / 取消」两个按钮。
+            "confirm": summary.get("confirm"),
+            # 新建购物车时把令牌带回去，前端存进 localStorage 才能看到同一辆车。
+            "cart_token": summary.get("cart_token") or "",
         }
 
         latency = int((time.perf_counter() - started) * 1000)
@@ -267,57 +388,126 @@ class AgentRuntime:
         # ---- 投影（失败只告警，不影响已经发出的回答） ----
         try:
             self._project(session_id, turn_id, text, final_answer,
-                          final_observations, steps=final_steps, degraded=final_degraded)
+                          final_observations, steps=final_steps, degraded=final_degraded,
+                          confirm=summary.get("confirm"))
         except Exception as exc:  # noqa: BLE001
             print(f"[warn] Agent 会话投影失败：{exc}")
 
-    def _stream_graph(self, thread_id: str, message: str, user_id: str,
-                      turn_id: str) -> Iterator[tuple[str, dict]]:
-        """执行图并把节点更新翻译成事件；最后产出一条 ``__state__`` 汇总。
+    def _run(self, config: dict, turn_id: str, user_id: str, cart_token: str,
+             *, message: str = "", resume: str | None = None
+             ) -> tuple[list[tuple[str, dict]], dict]:
+        """执行图并收集事件，返回 (事件列表, 状态摘要)。
 
-        为什么用 `stream_mode="updates"`：它按节点返回增量，正好能映射成
-        「工具开始/工具结束」这类时间线事件；token 级流式交给 compose 之后
-        的统一分片（先校验后发送）。
+        为什么先收集再发出：暂停（interrupt）与「静默取消」都需要在**跑完之后**
+        才知道这一轮要不要发事件；边跑边发就收不回来了。
+        事件都是小字典，一轮最多几十条，收集的代价可以忽略。
+
+        参数：
+            message  本轮用户消息；resume 为空时用它构造初始状态
+            resume   "confirm"/"cancel"；非空时用 Command(resume=...) 恢复暂停的图
         """
+        from langgraph.types import Command
+
         from .state import initial_state
 
-        config = {"configurable": {"thread_id": thread_id},
-                  "recursion_limit": self.config.recursion_limit}
-        state = initial_state(message, user_id=user_id, turn_id=turn_id)
-        observed = 0  # 已经发过 tool.result 的观测条数
+        # 已经发过 tool.result 的观测条数。基线取「本轮开始前状态里的条数」，
+        # 不能从 0 起算：observations 在 checkpointer 里是累积的，
+        # 从 0 起算会把前几轮的工具结果当成这一轮的重发一遍（时间线里冒出旧步骤）。
+        observed = self._observation_count(config)
+        out: list[tuple[str, dict]] = [(events.PHASE, {"name": "thinking"})]
         deadline = time.perf_counter() + self.config.turn_timeout
-        yield events.PHASE, {"name": "thinking"}
 
+        payload_in = (Command(resume=resume) if resume
+                      else initial_state(message, user_id=user_id, turn_id=turn_id,
+                                         cart_token=cart_token))
         try:
-            stream = self.graph.stream(state, config=config, stream_mode="updates")
-            for update in stream:
+            for update in self.graph.stream(payload_in, config=config, stream_mode="updates"):
                 for node, payload in (update or {}).items():
-                    yield from self._translate(node, payload, observed)
+                    if node == "__interrupt__":
+                        # 暂停也会出现在 updates 里；真正的载荷下面从 snapshot 统一读。
+                        continue
+                    out.extend(self._translate(node, payload, observed))
                     observed = self._count_observations(node, payload, observed)
                 if time.perf_counter() > deadline:
-                    # 软超时：不再等后续节点，直接读当前状态降级收尾。
+                    # 软超时：不再等后续节点，直接读当前状态收尾。
                     break
         except GraphRecursionError:
             # 兜底：预算/死循环判断失效时，图递归上限仍能拦住；
             # 此时按当前状态收尾，用户拿到的可能是空正文 → 由调用方兜底话术接住。
             print("[warn] Agent 图触发递归上限，按当前状态收尾")
 
-        values = self.graph.get_state(config).values or {}
-        yield "__state__", {
-            "answer": str(values.get("answer") or "").strip()
-            or "这个问题我暂时没能查到可靠依据，请换个说法，或转人工客服继续处理。",
-            "observations": values.get("observations") or [],
+        try:
+            snapshot = self.graph.get_state(config)
+        except Exception:  # noqa: BLE001 - 读状态失败不影响已经产生的事件
+            snapshot = None
+        values = getattr(snapshot, "values", None) or {}
+        interrupt_payload = _interrupt_of(snapshot)
+
+        answer = str(values.get("answer") or "").strip()
+        confirm = None
+        if interrupt_payload is not None:
+            # 暂停：这一轮的「回答」就是确认卡片上那句话。
+            confirm = {
+                "kind": interrupt_payload.get("kind"),
+                "summary": interrupt_payload.get("summary"),
+                "ask": interrupt_payload.get("ask"),
+            }
+            answer = str(confirm.get("ask") or "").strip() or \
+                "这一步需要你确认后我才能继续。"
+            out.append((events.CONFIRM_REQUEST, confirm))
+        if not answer:
+            answer = "这个问题我暂时没能查到可靠依据，请换个说法，或转人工客服继续处理。"
+
+        observations = values.get("observations") or []
+        # 购物车令牌：commit_add_to_cart 的返回里带新令牌，取最后一条即可。
+        cart_token_out = ""
+        for observation in reversed(observations):
+            value = (observation.get("data") or {}).get("cart_token")
+            if value:
+                cart_token_out = str(value)
+                break
+
+        summary = {
+            "answer": answer,
+            "observations": observations,
             "steps": int(values.get("step_count") or 0),
             "degraded": bool(values.get("degraded")),
-            # verify_note 只在最后一次校验失败时非空，随 answer.final 一起下发，
-            # 用来定位「为什么降级」——不展示给用户，但排障与评测都需要它。
+            # verify_note 只在最后一次校验失败时非空，随 answer.final 一起下发；
+            # 不展示给用户，但排障与评测都需要它。
             "verify_note": str(values.get("verify_note") or ""),
+            "confirm": confirm,
+            "cart_token": cart_token_out,
         }
+        return out, summary
+
+    def _observation_count(self, config: dict) -> int:
+        """本轮开始前状态里已有的观测条数（新线程为 0）。
+
+        读不到状态时返回 0：宁可多发一条，也不要吞掉本轮的结果。
+        """
+        try:
+            snapshot = self.graph.get_state(config)
+        except Exception:  # noqa: BLE001 - 没有 checkpointer 或线程不存在
+            return 0
+        values = getattr(snapshot, "values", None) or {}
+        return len(values.get("observations") or [])
+
+    def _pending_interrupt(self, config: dict) -> dict | None:
+        """图是否停在确认闸门；是则返回闸门载荷（取消/确认按钮要显示的内容）。"""
+        try:
+            snapshot = self.graph.get_state(config)
+        except Exception:  # noqa: BLE001 - 没有 checkpointer/线程不存在时当作没暂停
+            return None
+        return _interrupt_of(snapshot)
 
     @staticmethod
     def _count_observations(node: str, payload: dict, observed: int) -> int:
-        """记录已经发出过 tool.result 的观测条数。"""
-        if node != "tools":
+        """记录已经发出过 tool.result 的观测条数。
+
+        commit 节点也会追加一条观测（提交/取消的结果），同样要计入，
+        否则下一轮时间线里会把旧观测重复发一遍。
+        """
+        if node not in {"tools", "commit"}:
             return observed
         return len(payload.get("observations") or [])
 
@@ -350,6 +540,17 @@ class AgentRuntime:
             # verify 返回 verify_note 表示打回重写，前端阶段条要重新显示「正在组织回答」。
             if node == "compose" or payload.get("verify_note") or payload.get("degraded"):
                 yield events.PHASE, {"name": "composing"}
+        elif node == "commit":
+            # 提交/取消的结果也进时间线：用户点完确认要看到「已提交」这一行。
+            observations = payload.get("observations") or []
+            for observation in observations[observed:]:
+                yield events.TOOL_RESULT, {
+                    "id": observation.get("call_id"),
+                    "ok": bool(observation.get("ok")),
+                    "summary": AgentRuntime._summarize_result(observation),
+                    "evidence_count": len(observation.get("evidence") or []),
+                    "tool": observation.get("tool"),
+                }
 
 
     @staticmethod
@@ -384,7 +585,8 @@ class AgentRuntime:
     # ---------------- 投影 ----------------
 
     def _project(self, session_id: str, turn_id: str, user_message: str, answer: str,
-                 observations: list[dict], *, steps: int, degraded: bool) -> None:
+                 observations: list[dict], *, steps: int, degraded: bool,
+                 confirm: dict | None = None) -> None:
         """把一轮结果投影进 conv_message / conv_session.state（单事务、幂等）。
 
         幂等键是 payload->>'turn_id'：同一个 turn 重复投影（重试、流式重放）
@@ -399,6 +601,8 @@ class AgentRuntime:
             "degraded": degraded,
             "steps": steps,
             "tools": [item.get("tool") for item in observations],
+            # 待确认动作随投影一起存：刷新页面后还能继续点确认（图状态里有真令牌）。
+            "confirm": confirm,
         }
         with pg.connect() as conn, conn.cursor() as cur:
             cur.execute("""
@@ -424,7 +628,7 @@ class AgentRuntime:
             """, (json.dumps({"steps": steps, "degraded": degraded}), session_id))
 
     async def astream_turn(self, session_id: str, message: str,
-                           user_id: str) -> Any:
+                           user_id: str, cart_token: str = "") -> Any:
         """异步版迭代器：把同步图执行挪到线程，事件经队列回到事件循环。
 
         为什么不用 `await graph.ainvoke`：图里的工具是同步 psycopg 调用，
@@ -436,7 +640,8 @@ class AgentRuntime:
         def worker() -> None:
             """后台线程：跑同步迭代器，把每条事件塞进队列，最后放哨兵。"""
             try:
-                for event_name, payload in self.iter_turn(session_id, message, user_id):
+                for event_name, payload in self.iter_turn(session_id, message, user_id,
+                                                          cart_token=cart_token):
                     loop.call_soon_threadsafe(queue.put_nowait, (event_name, payload))
             except Exception as exc:  # noqa: BLE001 - 异常要变成 error 事件
                 loop.call_soon_threadsafe(queue.put_nowait, (

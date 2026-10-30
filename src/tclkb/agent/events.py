@@ -23,6 +23,8 @@ ANSWER_FINAL = "answer.final"
 TURN_END = "turn.end"
 ERROR = "error"
 PING = "ping"
+# M2：写操作需要用户确认时发这条，前端渲染「确认 / 取消」两个按钮。
+CONFIRM_REQUEST = "confirm.request"
 
 
 def encode(event: str, payload: dict, event_id: int | None = None) -> str:

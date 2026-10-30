@@ -15,7 +15,7 @@ SSE 的两个细节：
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -73,11 +73,16 @@ def read_agent_session(session_id: str,
 
 @router.post("/sessions/{session_id}/messages")
 async def send_agent_message(session_id: str, body: AgentMessageIn,
-                             user_id: str = Depends(current_user_id)) -> StreamingResponse:
+                             user_id: str = Depends(current_user_id),
+                             x_cart_token: str | None = Header(None, alias="X-Cart-Token")
+                             ) -> StreamingResponse:
     """推进一轮对话，以 SSE 返回。
 
     先返回一个 ``ping``：代理与浏览器都需要尽快看到第一个字节，
     否则会被判定为「连接没建立」而重试。
+
+    ``X-Cart-Token`` 是浏览器现有的购物车令牌：加购动作必须写进同一辆车，
+    否则用户会看到「助手说加好了，但购物车是空的」。
     """
     runtime = _runtime()
     # 先确认会话归属：不存在直接 404，不进入流式响应（否则前端拿到 200 + error 事件）
@@ -89,7 +94,8 @@ async def send_agent_message(session_id: str, body: AgentMessageIn,
         counter = 0
         counter += 1
         yield agent_events.encode(agent_events.PING, {}, counter)
-        async for event_name, payload in runtime.astream_turn(session_id, body.message, user_id):
+        async for event_name, payload in runtime.astream_turn(
+                session_id, body.message, user_id, cart_token=x_cart_token or ""):
             counter += 1
             yield agent_events.encode(event_name, payload, counter)
 

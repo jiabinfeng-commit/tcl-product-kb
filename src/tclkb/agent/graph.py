@@ -24,6 +24,7 @@ from langchain_core.messages import (AIMessage, AnyMessage, HumanMessage, System
                                      ToolMessage)
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
+from langgraph.types import interrupt
 
 from . import prompts
 from .state import AgentState
@@ -227,7 +228,10 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
         observations 是「本轮证据域」：只追加、不修改，verify 与 compose 都只认它。
         工具报错不会中断图——错误信封也是观测的一部分，模型能看到并改口。
         """
-        output = tool_node.invoke({"messages": state.get("messages") or []})
+        # 传整个 state，而不是只传 messages：InjectedState 注入的就是这里给的那个字典，
+        # 只传 messages 的话工具里 state.get("user_id") 全是空串——订单、设备、保修
+        # 这些按身份过滤的工具会一律「查无此人」（真实踩过）。
+        output = tool_node.invoke(dict(state))
         new_messages = list(output.get("messages") or [])
         observations = list(state.get("observations") or [])
         calls = {call.get("id"): call for message in state.get("messages") or []
@@ -247,18 +251,84 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
             # call_id 让前端能把 tool.result 对上同一条 tool.call 时间线。
             payload["call_id"] = message.tool_call_id
             observations.append(payload)
-        return {"messages": new_messages, "observations": observations,
-                "step_count": int(state.get("step_count") or 0) + 1}
+        # 写操作草稿：prepare_* 工具的返回里带 pending_action，这里把它抬到 state。
+        # 工具函数本身不能写 state，所以「准备态」必须由节点搬运。
+        pending = None
+        for observation in reversed(observations):
+            data = observation.get("data") or {}
+            if observation.get("ok") and isinstance(data.get("pending_action"), dict):
+                pending = data["pending_action"]
+                break
+        update: dict = {"messages": new_messages, "observations": observations,
+                        "step_count": int(state.get("step_count") or 0) + 1}
+        if pending is not None:
+            update["pending_action"] = pending
+        return update
 
     def direct_node(state: AgentState) -> dict:
-        """ask_user 的固定模板直接作为回答：它不含事实陈述，不进证据校验。"""
-        question = ""
+        """固定模板回答：ask_user（追问）与 escalate_to_human（转人工）。
+
+        这两种输出都不含事实陈述，所以不进证据校验（docs/31 §8 的例外条款）。
+        """
+        text = ""
         for observation in reversed(state.get("observations") or []):
-            if observation.get("tool") == "ask_user" and observation.get("ok"):
-                question = (observation.get("data") or {}).get("question") or ""
+            if not observation.get("ok"):
+                continue
+            if observation.get("tool") == "ask_user":
+                text = (observation.get("data") or {}).get("question") or ""
                 break
-        return {"answer": question or "能再具体说一点吗？比如想要什么品类、预算大概多少？",
+            if observation.get("tool") == "escalate_to_human":
+                text = (observation.get("data") or {}).get("text") or ""
+                break
+        return {"answer": text or "能再具体说一点吗？比如想要什么品类、预算大概多少？",
                 "direct_answer": True}
+
+    def confirm_node(state: AgentState) -> dict:
+        """确认闸门：把待确认动作交给用户，图在这里暂停。
+
+        interrupt() 会让本轮 `stream` 结束、状态留在 checkpointer 里；
+        下一轮用户点「确认/取消」时用 Command(resume=...) 从这里继续。
+        节点里**不做任何副作用**：interrupt 恢复时整个节点会重跑一遍。
+        """
+        action = state.get("pending_action") or {}
+        # 只把展示需要的信息交给前端，令牌留在服务端状态里。
+        request = {
+            "kind": action.get("kind"),
+            "summary": action.get("summary"),
+            "ask": action.get("ask"),
+        }
+        decision = interrupt(request)
+        return {"confirmation": str(decision or "cancel"), "confirm_request": request}
+
+    def commit_node(state: AgentState) -> dict:
+        """执行或取消已确认的写操作，并把结果写成一条观测。
+
+        幂等：同一个令牌只执行一次（committed 记录在状态里，随 checkpointer
+        持久化）；用户连点两下「确认」时，第二次拿到的是「已提交过」。
+        """
+        from . import actions
+
+        pending = state.get("pending_action") or {}
+        token = str(pending.get("token") or "")
+        observations = list(state.get("observations") or [])
+        committed = list(state.get("committed") or [])
+        if state.get("confirmation") != "confirm":
+            result = actions.cancelled(pending)
+        elif token and token in committed:
+            result = {"ok": True, "data": {"action": "duplicate", "summary": pending.get("summary")},
+                      "evidence": [], "error": None,
+                      "meta": {"tool": "commit", "ms": 0, "is_mock": True}}
+        else:
+            result = actions.commit(pending, user_id=str(state.get("user_id") or ""),
+                                    cart_token=str(state.get("cart_token") or ""))
+            if token:
+                committed.append(token)
+        result["tool"] = str(result.get("meta", {}).get("tool") or "commit")
+        result["args"] = {}
+        result["call_id"] = f"commit_{token[:8]}" if token else "commit"
+        observations.append(result)
+        return {"observations": observations, "pending_action": None,
+                "committed": committed, "confirmation": ""}
 
     def compose_node(state: AgentState) -> dict:
         """把事实改写成给用户的正文。
@@ -337,10 +407,12 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
         return "compose"
 
     def route_after_tools(state: AgentState) -> str:
-        """工具执行后：ask_user 直接收尾，其余回到 plan 继续决策。"""
+        """工具执行后：待确认动作进闸门，追问/转人工直接收尾，其余回 plan。"""
+        if state.get("pending_action"):
+            return "confirm"
         observations = state.get("observations") or []
-        if observations and observations[-1].get("tool") == "ask_user" \
-                and observations[-1].get("ok"):
+        if observations and observations[-1].get("ok") and \
+                observations[-1].get("tool") in {"ask_user", "escalate_to_human"}:
             return "direct"
         return "plan"
 
@@ -366,13 +438,19 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
     builder.add_node("verify", verify_node)
     builder.add_node("fallback", fallback_node)
     builder.add_node("handoff", handoff_node)
+    builder.add_node("confirm", confirm_node)
+    builder.add_node("commit", commit_node)
 
     builder.add_edge(START, "router")
     builder.add_edge("router", "plan")
     builder.add_conditional_edges("plan", route_after_plan,
                                   {"tools": "tools", "compose": "compose"})
     builder.add_conditional_edges("tools", route_after_tools,
-                                  {"plan": "plan", "direct": "direct"})
+                                  {"plan": "plan", "direct": "direct",
+                                   "confirm": "confirm"})
+    # 确认闸门：interrupt 恢复后执行提交，再由表达节点把结果说清楚。
+    builder.add_edge("confirm", "commit")
+    builder.add_edge("commit", "compose")
     builder.add_edge("compose", "verify")
     builder.add_conditional_edges("verify", route_after_verify,
                                   {"compose": "compose", "fallback": "fallback", END: END})
