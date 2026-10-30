@@ -340,6 +340,34 @@ class ChunkingConfig(BaseModel):
         return self
 
 
+class AgentConfig(BaseModel):
+    """P10 Agent 的运行参数（docs/31 §5.2、§12）。
+
+    字段：
+        enabled                   总开关；关掉后 /api/shop/agent/* 返回 503，
+                                  旧接口不受影响（灰度回退用）
+        max_steps                 单轮最多几次工具调用；用尽后强制作答，
+                                  防止模型在「再查一次」里循环烧钱
+        turn_timeout              单轮超时（秒）；超时直接降级到确定性管线
+        recursion_limit           图级递归上限，兜住条件边成环
+        max_messages              上下文条数上限，超出后更早的内容压成 summary
+        model_decision            决策模型名；空串 = 沿用 models.generator
+        model_compose             表达模型名；空串 = 沿用 models.generator
+        checkpoint                持久化后端：memory（M1）/ postgres（M2）
+        checkpoint_retention_days checkpoint 保留天数，conv_* 不受此限制
+    """
+
+    enabled: bool = True
+    max_steps: int = Field(6, ge=1, le=12)
+    turn_timeout: float = Field(20.0, gt=0, le=120)
+    recursion_limit: int = Field(12, ge=4, le=40)
+    max_messages: int = Field(12, ge=4, le=40)
+    model_decision: str = ""
+    model_compose: str = ""
+    checkpoint: Literal["memory", "postgres"] = "memory"
+    checkpoint_retention_days: int = Field(7, ge=1, le=90)
+
+
 class Settings(BaseModel):
     project: dict[str, Any] = Field(default_factory=dict)
     categories_dir: str = "config/categories"
@@ -349,3 +377,5 @@ class Settings(BaseModel):
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
     runtime: dict[str, Any] = Field(default_factory=dict)
+    # 带默认值：老的 settings.yaml 没有 agent 段也能启动，配置缺失不阻塞现有功能。
+    agent: AgentConfig = Field(default_factory=AgentConfig)
