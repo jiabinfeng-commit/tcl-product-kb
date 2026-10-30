@@ -18,83 +18,27 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from langchain_core.language_models.chat_models import BaseChatModel  # noqa: E402
-from langchain_core.messages import AIMessage  # noqa: E402
-from langchain_core.outputs import ChatGeneration, ChatResult  # noqa: E402
-from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
+sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+
+# 剧本模型与构造器统一来自 agent_fixtures：指标脚本、回放脚本也用它，
+# 各写一份曾经出现「改一处漏两处」的问题。
+from agent_fixtures import (  # noqa: E402
+    USER,
+    ScriptedChatModel,
+    build_runtime,
+    final,
+    payload_of,
+    router,
+    run_turn,
+    tool_call,
+)
 
 from tclkb.agent import events  # noqa: E402
-from tclkb.agent.runtime import AgentRuntime, reset_runtime  # noqa: E402
+from tclkb.agent.runtime import reset_runtime  # noqa: E402
 from tclkb.agent.verify import verify_answer  # noqa: E402
 
-USER = "demo-user"
-
-
-class ScriptedChatModel(BaseChatModel):
-    """按剧本返回 AIMessage 的假模型。
-
-    字段：
-        responses  依次要返回的 AIMessage；用完后抛错，避免测试悄悄多调一次
-        cursor     当前游标（断言调用次数用）
-    """
-
-    responses: list = []
-    cursor: int = 0
-
-    @property
-    def _llm_type(self) -> str:
-        """LangChain 要求实现的标识，返回固定字符串即可。"""
-        return "scripted"
-
-    def bind_tools(self, tools, **kwargs):  # noqa: ANN001, D401 - 保持与基类同签名
-        """假模型不关心工具 schema，直接返回自己。"""
-        return self
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ANN001
-        """返回剧本里的下一条消息；剧本用尽视为测试失败。"""
-        if self.cursor >= len(self.responses):
-            raise AssertionError(f"模型被多调用了一次（剧本只有 {len(self.responses)} 条）")
-        message = self.responses[self.cursor]
-        self.cursor += 1
-        return ChatResult(generations=[ChatGeneration(message=message)])
-
-    @property
-    def calls(self) -> int:
-        """已消耗的剧本条数，等于模型调用次数。"""
-        return self.cursor
-
-
-def router(domain: str = "guide") -> AIMessage:
-    """分域节点的脚本化输出。"""
-    return AIMessage(content=json.dumps({"domain": domain, "intent": "测试"}, ensure_ascii=False))
-
-
-def tool_call(name: str, args: dict, call_id: str = "call-1") -> AIMessage:
-    """计划节点要求调用工具的脚本化输出。"""
-    return AIMessage(content="", tool_calls=[{"name": name, "args": args,
-                                             "id": call_id, "type": "tool_call"}])
-
-
-def final(text: str) -> AIMessage:
-    """计划节点「不再调工具、给出结论要点」的脚本化输出。"""
-    return AIMessage(content=text)
-
-
-def build_runtime(decide: ScriptedChatModel, compose: ScriptedChatModel) -> AgentRuntime:
-    """用假模型组装运行时；checkpointer 用内存，避免测试互相污染。"""
-    return AgentRuntime.build(decide_model=decide, compose_model=compose,
-                              checkpointer=InMemorySaver())
-
-
-def run_turn(runtime: AgentRuntime, message: str, *, session_id: str | None = None) -> tuple[str, list]:
-    """建会话 + 跑一轮，返回 (session_id, 事件列表)。"""
-    session_id = session_id or runtime.create_session(USER)["session_id"]
-    return session_id, list(runtime.iter_turn(session_id, message, USER))
-
-
-def payload_of(items: list, event_name: str) -> list[dict]:
-    """取某类事件的全部载荷，顺序保持不变。"""
-    return [payload for name, payload in items if name == event_name]
+# 表达模型的剧本消息需要显式构造 AIMessage。
+from langchain_core.messages import AIMessage  # noqa: E402
 
 
 class TestVerify(unittest.TestCase):
@@ -216,6 +160,46 @@ class TestGraph(unittest.TestCase):
         self.assertEqual(final_payload["compose"], "fallback")
         self.assertNotIn("1234", final_payload["text"])
         self.assertEqual(compose.calls, 2, "重写应当只发生一次")
+
+
+class TestDomainGroups(unittest.TestCase):
+    """M3 分域工具组：每个域只看自己的工具，且工具总数超过 12 才需要分组。"""
+
+    def test_groups_cover_and_split(self) -> None:
+        """分组不能漏工具，也不能把全部工具塞给同一个域。"""
+        from tclkb.agent.tools import build_tools, group_by_domain
+
+        tools = build_tools()
+        groups = group_by_domain(tools)
+        covered = {tool.name for group in groups.values() for tool in group}
+        self.assertEqual(covered, {tool.name for tool in tools}, "有工具没有挂到任何域")
+        for domain, group in groups.items():
+            self.assertLessEqual(len(group), 12, f"{domain} 域工具超过 12 个")
+        self.assertFalse(groups["chat"], "闲聊域不该给工具")
+        self.assertLess(len(groups["order"]), len(tools), "订单域应该只拿到一部分工具")
+
+    def test_plan_binds_only_domain_tools(self) -> None:
+        """售后一轮里，决策模型只能看到售后域的工具。"""
+        from tclkb.agent.tools import DOMAIN_TOOL_NAMES
+
+        class RecordingModel(ScriptedChatModel):
+            """记录每次 bind_tools 收到的工具名。"""
+
+            bound: list = []
+
+            def bind_tools(self, tools, **kwargs):  # noqa: ANN001, D401
+                self.bound.append([tool.name for tool in tools])
+                return self
+
+        decide = RecordingModel(responses=[router("service"), final("请先告诉我具体故障现象")])
+        compose = ScriptedChatModel(responses=[AIMessage(content="麻烦说一下具体故障现象，我按型号帮你查说明书。")])
+        runtime = build_runtime(decide, compose)
+        session_id, _items = run_turn(runtime, "空调不制冷了怎么办")
+
+        self.assertTrue(decide.bound, "决策模型没有绑定任何工具")
+        bound = set(decide.bound[-1])
+        self.assertEqual(bound, set(DOMAIN_TOOL_NAMES["service"]))
+        self.assertNotIn("search_products", bound, "售后域不该看到导购工具")
 
 
 class TestGuard(unittest.TestCase):

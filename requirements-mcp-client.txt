@@ -1,0 +1,10 @@
+# MCP 客户端（演示用）：把 MCP server 暴露的工具接进 LangChain。
+#
+# ⚠️ 这个文件**不能**装进项目主环境：
+#   项目主环境 requirements-mcp.txt 锁定 mcp==2.3.0（2.x 把 FastMCP 改名 MCPServer），
+#   而 langchain-mcp-adapters 0.3.2 要求 mcp<2.0.0，两者互斥。
+#   实测：装适配器会把 mcp 降到 1.x，scripts/shop_check_mcp.py 立刻全崩。
+#
+# 用法：scripts/run_agent_mcp_demo.sh 会建 .venv-mcp-demo 并安装本文件。
+# 主链路（tclkb.agent.tools）不依赖这里，未安装也不影响任何验收。
+langchain-mcp-adapters==0.3.2

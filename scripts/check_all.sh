@@ -56,6 +56,10 @@ run "有依据生成层" "$PYTHON" scripts/shop_check_narrative.py
 run "MCP 工具服务" "$PYTHON" scripts/shop_check_mcp.py
 run "P10 Agent 图与证据闭包" "$PYTHON" scripts/agent_check_graph.py
 run "P10 断点恢复与确认闸门" "$PYTHON" scripts/agent_check_resume.py
+# 20 条固定剧本算六项指标（成功率 / 工具准确率 / 无依据陈述率 / 步数 / 降级率 / P95）
+run "P10 指标（20 条剧本）" "$PYTHON" scripts/agent_metrics.py
+# 录制 → 回放：证明工具契约与证据闭包在数据变化后仍然成立
+run "P10 trajectory 回放" "$PYTHON" scripts/agent_replay.py selfcheck
 run "检索问答回归" "$PYTHON" scripts/step4_check_retrieval.py
 run "型号对比回归" "$PYTHON" scripts/step5_check_compare.py
 run "上传泛化回归" "$PYTHON" scripts/step7_check_generalization.py

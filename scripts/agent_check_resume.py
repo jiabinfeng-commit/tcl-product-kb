@@ -22,10 +22,20 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from langchain_core.language_models.chat_models import BaseChatModel  # noqa: E402
 from langchain_core.messages import AIMessage  # noqa: E402
-from langchain_core.outputs import ChatGeneration, ChatResult  # noqa: E402
 from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
+
+# 剧本模型与常用构造器统一放在 agent_fixtures（三套离线脚本共用一份，
+# 各写一份曾经出现「改一处漏两处」的问题）。
+sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+
+from agent_fixtures import (  # noqa: E402
+    ScriptedChatModel,
+    final,
+    payload_of,
+    router,
+    tool_call,
+)
 
 from tclkb.agent import actions, events  # noqa: E402
 from tclkb.agent.runtime import AgentRuntime, confirmation_decision  # noqa: E402
@@ -34,59 +44,13 @@ from tclkb.agent.runtime import AgentRuntime, confirmation_decision  # noqa: E40
 DEMO_USER = "demo-user"
 
 
-class ScriptedChatModel(BaseChatModel):
-    """按剧本返回 AIMessage 的假模型（与 agent_check_graph.py 同一套思路）。"""
-
-    responses: list = []   # 依次返回的消息
-    cursor: int = 0        # 当前游标
-
-    @property
-    def _llm_type(self) -> str:
-        """LangChain 要求的模型标识。"""
-        return "scripted"
-
-    def bind_tools(self, tools, **kwargs):  # noqa: ANN001, D401
-        """假模型不关心工具 schema。"""
-        return self
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ANN001
-        """返回剧本里的下一条；剧本用尽视为多调用了一次。"""
-        if self.cursor >= len(self.responses):
-            raise AssertionError(f"模型被多调用了一次（剧本只有 {len(self.responses)} 条）")
-        message = self.responses[self.cursor]
-        self.cursor += 1
-        return ChatResult(generations=[ChatGeneration(message=message)])
-
-    @property
-    def calls(self) -> int:
-        """已消耗的剧本条数（= 模型调用次数）。"""
-        return self.cursor
-
-
-def router(domain: str = "guide") -> AIMessage:
-    """分域节点的脚本化输出。"""
-    return AIMessage(content=json.dumps({"domain": domain, "intent": "测试"}, ensure_ascii=False))
-
-
-def tool_call(name: str, args: dict, call_id: str = "call-1") -> AIMessage:
-    """计划节点要求调用工具的脚本化输出。"""
-    return AIMessage(content="", tool_calls=[{"name": name, "args": args,
-                                             "id": call_id, "type": "tool_call"}])
-
-
-def final(text: str) -> AIMessage:
-    """计划节点给出结论要点（不再调工具）。"""
-    return AIMessage(content=text)
-
-
-def payload_of(items: list, event_name: str) -> list[dict]:
-    """取某类事件的全部载荷。"""
-    return [payload for name, payload in items if name == event_name]
-
-
 def build_runtime(decide: ScriptedChatModel, compose: ScriptedChatModel,
                   checkpointer=None) -> AgentRuntime:
-    """用假模型组装运行时；默认内存 checkpointer。"""
+    """用假模型组装运行时；默认内存 checkpointer。
+
+    跨进程恢复的用例会传入自己的 checkpointer（同一份 Postgres 上的两个实例），
+    所以这里不能固定用内存版。
+    """
     return AgentRuntime.build(decide_model=decide, compose_model=compose,
                               checkpointer=checkpointer or InMemorySaver())
 

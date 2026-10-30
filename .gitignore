@@ -52,6 +52,8 @@ dist/
 # ---------- 虚拟环境 ----------
 # 本项目的依赖装在隔离 venv 里（见 docs/02 E1，base 是 Python 3.14 装不上包）
 .venv/
+# MCP 客户端演示专用环境：见 requirements-mcp-client.txt 里的版本互斥说明
+.venv-mcp-demo/
 venv/
 env/
 ENV/

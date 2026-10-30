@@ -522,3 +522,93 @@ pro 对「比较两款」只调了 `get_product`；知识型问题（「一匹�
 
 1. M1 完成后是否把 `/shop/guide`、`/shop/aftersales` 两个 HTTP 接口下线
    （建议：保留到 M2，切换完成后再下线，避免演示中断）。
+
+---
+
+## 二十、实现记录：M0–M3 落地时与设计不符的地方
+
+这一节只记「设计和实际代码不一样、且原因是踩过坑」的部分。写下来是为了下次
+改这里时不再重踩；业务规则仍以 §五–§十为准。
+
+### 20.1 子图 → 同图多域（M3）
+
+设计里写「超过 12 个工具就拆子图」。实际工具数是 14，但**没有**用
+`add_node(name, subgraph)` 拆成子图，而是在同一张图里按域注册两组节点：
+
+| 做法 | 结果 |
+|---|---|
+| 真子图（编译后的 StateGraph 作为节点） | 子图有自己的 state schema，`observations` 要显式映射进出；interrupt 落在子图里，恢复语义和父图交错，调试成本高 |
+| 同图多域（`plan_<域>` / `tools_<域>`） | 只有一个 state，confirm/commit 天然共享；域切换只是 router 的条件边换入口；`graph.get_state` 读到的就是全部状态 |
+
+代价：图里的节点从 6 个变成 6 + 2×域数。当前 4 个域（guide / service /
+order / chat），节点 13 个，仍在可读范围内；域再翻倍时应重新评估。
+`chat` 域没有工具，此时只连 `plan_chat → compose`，不注册空的 tools 节点
+（部分模型供应商对空工具清单会报错）。
+
+### 20.2 InjectedState 的两个坑（实测）
+
+1. 给零参数工具传 `args_schema=<零字段 BaseModel>` 会让注入**整个跳过**：
+   `ToolNode` 认为该工具不需要外部参数，注入值保持默认 `None`，
+   于是 `get_devices` 里 `state.get("user_id")` 直接 `AttributeError`。
+   现在 `get_devices_tool` 不传 `args_schema`，由函数签名推导。
+2. `tool_node.invoke()` 注入的就是**传进去的那个 dict**。只传
+   `{"messages": ...}` 时，所有按身份过滤的工具都会「查无此人」。
+   现在 `tools_node` 传 `dict(state)`，并在代码里写明了原因。
+
+### 20.3 确认词必须是整句判定
+
+最初用子串匹配（`"好" in text`），结果是「你好」被判成确认，真的去 resume
+了待确认的加购动作。现在：
+
+- `confirmation_decision()` 先归一化（去空白/标点/小写），再做**整句**或
+  **短语**匹配，最后用 `MAX_CONFIRM_LEN = 6` 兜底；
+- 夹带了新问题的长句（「算了，先说说保修多久」）走「静默取消 + 按新问题跑一轮」，
+  两个动作都要做，缺一个用户就会觉得「它把我的问题吃了」。
+
+### 20.4 订单号不是型号
+
+证据闭包用型号正则扫正文，`SO2026103007573…` 这类订单号会被当成编造型号拒掉，
+导致「你的订单已经发货」这种正确回答被降级。现在 `narrative.py` 里
+`REFERENCE_CODE_RE = ^[A-Z]{2,3}\d{8,}$` 单独放行订单号/序列号；
+其中的数字仍要能在证据里溯源，编一个单号依然过不了。
+
+### 20.5 `observations` 每轮重置 → tool.result 基线取 0
+
+`state.initial_state()` 把 `observations` 重置为空（证据域只覆盖本轮），
+所以「本轮已发过几条 tool.result」的基线**必须是 0**；
+只有 `Command(resume=...)` 恢复的那一轮状态原样保留，才用当前累积条数。
+用错会在前端时间线上表现为「这一轮的步骤整条不见了」（真实踩过：
+第二轮的 `select_candidate` 有 tool.call 没有 tool.result）。
+
+### 20.6 MCP 客户端：两个解释器
+
+项目锁定 `mcp==2.3.0`（2.x 把 FastMCP 改名 MCPServer），而
+`langchain-mcp-adapters 0.3.2` 要求 `mcp<2.0.0`，**同一环境装不下**。
+实测：装适配器会把 mcp 降到 1.x，`scripts/shop_check_mcp.py` 立刻全崩；
+装回 2.3.0 后适配器导入报 `ImportError: RequestContext`。
+
+现在的做法（`requirements-mcp-client.txt` + `scripts/run_agent_mcp_demo.sh`）：
+
+- 客户端跑在 `.venv-mcp-demo`（mcp 1.x + 适配器）；
+- MCP server 子进程与「进程内对照」由 `agent_mcp_demo.py` 探测到的
+  项目解释器启动（mcp 2.x）；
+- 两边只通过 stdio 协议通信，依赖互不干扰，演示证明「同一个工具契约，
+  两种接入方式返回一致」（候选列表与 `get_product` 载荷逐字段相等）。
+
+主链路不依赖适配器，未安装时脚本以退出码 2 明确跳过，不会伪装成通过。
+
+### 20.7 M3 的评测数字（离线 20 条剧本）
+
+`scripts/agent_scenarios.py` 是唯一数据源，`agent_metrics.py` 算指标、
+`agent_replay.py` 录制回放。一次实测：
+
+| 指标 | 值 | 口径说明 |
+|---|---|---|
+| 任务成功率 | 100%（20/20 剧本，25 轮） | 每轮的工具序列、关键词、降级、暂停都要对上 |
+| 工具选择准确率 | 100% | 只统计有模型决策的轮次 |
+| 无依据陈述率 | 0% | 最终正文再过一次证据闭包；模板答复（ask_user / 转人工 / 红线）不计入 |
+| 平均步数 | 0.96 | 6 步预算够用 |
+| 降级率 | 4%（1/25） | 剧本里故意放了一条「模型两次编价格」 |
+| P95 延迟 | ~1.2 s | **不含模型耗时**，只反映图 + 工具 + 校验 |
+
+真实模型端到端延迟另见 `docs/33`，瓶颈在模型本身，不在图。

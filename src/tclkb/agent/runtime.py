@@ -410,10 +410,13 @@ class AgentRuntime:
 
         from .state import initial_state
 
-        # 已经发过 tool.result 的观测条数。基线取「本轮开始前状态里的条数」，
-        # 不能从 0 起算：observations 在 checkpointer 里是累积的，
-        # 从 0 起算会把前几轮的工具结果当成这一轮的重发一遍（时间线里冒出旧步骤）。
-        observed = self._observation_count(config)
+        # 已经发过 tool.result 的观测条数，作为切分「新观测」的基线。
+        # 新的一轮：initial_state 把 observations 重置成 []（state.py 的约定：
+        #   证据域只覆盖本轮），所以基线必须是 0；若沿用上一轮残留的条数，
+        #   本轮唯一的工具结果会被切掉，前端时间线上看不到任何 step。
+        # 恢复的一轮（Command(resume=...)）：状态原样保留，基线取当前累积条数，
+        #   否则会把上一轮已经发过的 tool.result 再发一遍。
+        observed = self._observation_count(config) if resume else 0
         out: list[tuple[str, dict]] = [(events.PHASE, {"name": "thinking"})]
         deadline = time.perf_counter() + self.config.turn_timeout
 
@@ -507,7 +510,8 @@ class AgentRuntime:
         commit 节点也会追加一条观测（提交/取消的结果），同样要计入，
         否则下一轮时间线里会把旧观测重复发一遍。
         """
-        if node not in {"tools", "commit"}:
+        # M3 起工具节点按域命名（tools_guide / tools_order …），统一按前缀判断。
+        if not (node.startswith("tools") or node == "commit"):
             return observed
         return len(payload.get("observations") or [])
 
@@ -517,7 +521,7 @@ class AgentRuntime:
 
         单独抽出来是为了让主循环只负责「读流」，事件映射可以单测。
         """
-        if node == "plan":
+        if node.startswith("plan"):
             for item in payload.get("messages") or []:
                 for call in getattr(item, "tool_calls", None) or []:
                     yield events.TOOL_CALL, {
@@ -525,7 +529,7 @@ class AgentRuntime:
                         "name": call.get("name"),
                         "args_summary": AgentRuntime._summarize_args(call),
                     }
-        elif node == "tools":
+        elif node.startswith("tools"):
             yield events.PHASE, {"name": "tool"}
             observations = payload.get("observations") or []
             for observation in observations[observed:]:

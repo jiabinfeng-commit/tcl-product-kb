@@ -683,6 +683,31 @@ def _adapt(model_cls: type[BaseModel], fn: Any):
     return runner
 
 
+# 域 → 工具名（M3 分组）。分组只影响「这次模型能看到哪些工具」，
+# 不影响工具本身的行为；每个域都保留 ask_user，追问在哪个域都可能需要。
+DOMAIN_TOOL_NAMES: dict[str, tuple[str, ...]] = {
+    "guide": ("search_products", "get_product", "compare_products", "search_docs",
+              "select_candidate", "ask_user", "prepare_add_to_cart"),
+    "service": ("search_docs", "get_devices", "check_warranty", "prepare_ticket",
+                "escalate_to_human", "ask_user"),
+    "order": ("get_orders", "get_order", "get_delivery_estimate",
+              "escalate_to_human", "ask_user"),
+    # 闲聊域一个工具都不给：只回应招呼与感谢，任何业务请求都该被 router 分到别的域。
+    "chat": (),
+}
+
+
+def group_by_domain(tools: list[StructuredTool]) -> dict[str, list[StructuredTool]]:
+    """把工具清单按域切开。
+
+    表里点名而实际不存在的工具直接跳过：这样新增/下线工具时不会因为漏改表而崩，
+    但少了工具的那个域会在测试里暴露出来（工具数断言）。
+    """
+    by_name = {tool.name: tool for tool in tools}
+    return {domain: [by_name[name] for name in names if name in by_name]
+            for domain, names in DOMAIN_TOOL_NAMES.items()}
+
+
 def build_tools() -> list[StructuredTool]:
     """构造给模型用的工具清单。
 

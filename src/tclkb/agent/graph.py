@@ -1,7 +1,8 @@
-"""决策图：router → plan ⇄ tools → compose → verify（→ fallback）。
+"""决策图：router → plan_<域> ⇄ tools_<域> → compose → verify（→ fallback）。
 
 图结构就是这里的全部「流程」：没有 if/else 式的业务分支，节点只做一件事，
 下一步走哪条边由 `_route_*` 函数按状态决定（docs/31 §5）。
+M3 起按域拆分工具组：router 之后直接进入该域的决策循环，每个域只认识自己的工具。
 
 为什么 verify 是节点而不是工具：
     工具是模型可以「选择调用」的，节点是图的一部分。把证据校验做成节点，
@@ -28,7 +29,7 @@ from langgraph.types import interrupt
 
 from . import prompts
 from .state import AgentState
-from .tools import summarize_result, summarize_args
+from .tools import group_by_domain, summarize_result, summarize_args
 from .verify import evidence_payload, verify_answer
 
 # 决策节点最多保留的历史轮数：4 轮足够覆盖「先说品类、再说预算」的常见节奏。
@@ -147,13 +148,17 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
     参数：
         decide_model    决策模型（router + plan）
         compose_model   表达模型（compose）
-        tools           build_tools() 的结果，交给 ToolNode 执行
+        tools           build_tools() 的结果，按域分组后交给各自的 ToolNode
         checkpointer    None=不持久化；MemorySaver/PostgresSaver=按 thread_id 存
         max_steps       单轮工具调用预算
         max_messages    上下文消息上限（超过就压 summary）
         recursion_limit 图级递归上限，编译时写入调用配置
+
+    工具按域分组（M3）：每个域有自己的 plan_<域> / tools_<域> 两个节点，
+    router 决定走哪一组。工具总数到 14 之后，一次把所有工具塞给模型会让
+    「该查订单还是查说明书」这种选择变难；分组后每个域最多看到 7 个工具。
     """
-    tool_node = ToolNode(tools)
+    groups = group_by_domain(tools)
 
     # ---------------- 节点实现 ----------------
 
@@ -184,86 +189,103 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
             domain = state.get("domain") or "guide"
         return {"domain": domain}
 
-    def plan_node(state: AgentState) -> dict:
-        """决定下一步：调用工具 / 追问 / 直接作答。
+    def make_plan_node(domain: str, group: list):
+        """构造某个域的决策节点：只把这一组的工具交给模型。
 
-        预算与死循环都在这里拦：超预算或重复调用时，把 tool_calls 剥掉，
-        让模型（或空草稿）进入表达阶段，而不是把循环交给 API 的报错。
+        分域的好处有两层：模型看到的工具清单变短（选错率下降），
+        以及提示词里的「当前域」与工具集一致，不会再出现「订单域却去查说明书」。
         """
-        messages = list(state.get("messages") or [])
-        kept, dropped = _recent_context(messages, max_messages)
-        context: list[AnyMessage] = [SystemMessage(content=prompts.plan_system(state.get("domain") or "guide"))]
-        summary = state.get("summary") or _summarize(dropped)
-        if summary:
-            context.append(SystemMessage(content=f"【更早的对话摘要】\n{summary}"))
-        context.extend(kept)
+        def plan_node(state: AgentState) -> dict:
+            """决定下一步：调用工具 / 追问 / 直接作答。
 
-        try:
-            response = decide_model.bind_tools(tools).invoke(context)
-        except Exception as exc:  # noqa: BLE001 - 决策失败也要给用户一个答复
-            return {"messages": [AIMessage(content="")], "summary": summary,
-                    "verify_note": f"决策模型调用失败：{type(exc).__name__}"}
+            预算与死循环都在这里拦：超预算或重复调用时，把 tool_calls 剥掉，
+            让模型（或空草稿）进入表达阶段，而不是把循环交给 API 的报错。
+            """
+            messages = list(state.get("messages") or [])
+            kept, dropped = _recent_context(messages, max_messages)
+            context: list[AnyMessage] = [
+                SystemMessage(content=prompts.plan_system(domain))]
+            summary = state.get("summary") or _summarize(dropped)
+            if summary:
+                context.append(SystemMessage(content=f"【更早的对话摘要】\n{summary}"))
+            context.extend(kept)
 
-        calls = getattr(response, "tool_calls", None) or []
-        over_budget = int(state.get("step_count") or 0) >= max_steps
-        repeated = False
-        if calls:
-            last = (state.get("observations") or [])
-            if last:
-                previous = last[-1]
-                repeated = (
-                    previous.get("tool") == calls[0].get("name")
-                    and (previous.get("args") or {}) == (calls[0].get("args") or {})
-                )
-        if calls and (over_budget or repeated):
-            # 剥掉工具调用、只保留文本结论：不设 id，交给 add_messages 生成，
-            # 否则可能和上一条消息撞 id 被覆盖。
-            return {"messages": [AIMessage(content=str(response.content or ""))],
-                    "summary": summary}
-        return {"messages": [response], "summary": summary}
-
-    def tools_node(state: AgentState) -> dict:
-        """执行工具，并把每个结果写进 observations。
-
-        observations 是「本轮证据域」：只追加、不修改，verify 与 compose 都只认它。
-        工具报错不会中断图——错误信封也是观测的一部分，模型能看到并改口。
-        """
-        # 传整个 state，而不是只传 messages：InjectedState 注入的就是这里给的那个字典，
-        # 只传 messages 的话工具里 state.get("user_id") 全是空串——订单、设备、保修
-        # 这些按身份过滤的工具会一律「查无此人」（真实踩过）。
-        output = tool_node.invoke(dict(state))
-        new_messages = list(output.get("messages") or [])
-        observations = list(state.get("observations") or [])
-        calls = {call.get("id"): call for message in state.get("messages") or []
-                 if isinstance(message, AIMessage)
-                 for call in (getattr(message, "tool_calls", None) or [])}
-        for message in new_messages:
-            if not isinstance(message, ToolMessage):
-                continue
             try:
-                payload = json.loads(message.content)
-            except Exception:  # noqa: BLE001 - 工具必须返回信封；解析不了就包成一个错误
-                payload = {"ok": False, "data": None, "evidence": [],
-                           "error": {"code": "unavailable", "message": "工具返回格式异常"},
-                           "meta": {}}
-            payload["tool"] = message.name or (calls.get(message.tool_call_id, {}) or {}).get("name", "")
-            payload["args"] = (calls.get(message.tool_call_id, {}) or {}).get("args", {})
-            # call_id 让前端能把 tool.result 对上同一条 tool.call 时间线。
-            payload["call_id"] = message.tool_call_id
-            observations.append(payload)
-        # 写操作草稿：prepare_* 工具的返回里带 pending_action，这里把它抬到 state。
-        # 工具函数本身不能写 state，所以「准备态」必须由节点搬运。
-        pending = None
-        for observation in reversed(observations):
-            data = observation.get("data") or {}
-            if observation.get("ok") and isinstance(data.get("pending_action"), dict):
-                pending = data["pending_action"]
-                break
-        update: dict = {"messages": new_messages, "observations": observations,
-                        "step_count": int(state.get("step_count") or 0) + 1}
-        if pending is not None:
-            update["pending_action"] = pending
-        return update
+                # 闲聊域没有工具：不 bind_tools，避免部分供应商对空工具清单报错
+                model = decide_model.bind_tools(group) if group else decide_model
+                response = model.invoke(context)
+            except Exception as exc:  # noqa: BLE001 - 决策失败也要给用户一个答复
+                return {"messages": [AIMessage(content="")], "summary": summary,
+                        "verify_note": f"决策模型调用失败：{type(exc).__name__}"}
+
+            calls = getattr(response, "tool_calls", None) or []
+            over_budget = int(state.get("step_count") or 0) >= max_steps
+            repeated = False
+            if calls:
+                last = (state.get("observations") or [])
+                if last:
+                    previous = last[-1]
+                    repeated = (
+                        previous.get("tool") == calls[0].get("name")
+                        and (previous.get("args") or {}) == (calls[0].get("args") or {})
+                    )
+            if calls and (over_budget or repeated):
+                # 剥掉工具调用、只保留文本结论：不设 id，交给 add_messages 生成，
+                # 否则可能和上一条消息撞 id 被覆盖。
+                return {"messages": [AIMessage(content=str(response.content or ""))],
+                        "summary": summary}
+            return {"messages": [response], "summary": summary}
+
+        return plan_node
+
+    def make_tools_node(group: list):
+        """构造某个域的工具节点：ToolNode 只装这一组的工具。"""
+        tool_node = ToolNode(group)
+
+        def tools_node(state: AgentState) -> dict:
+            """执行工具，并把每个结果写进 observations。
+
+            observations 是「本轮证据域」：只追加、不修改，verify 与 compose 都只认它。
+            工具报错不会中断图——错误信封也是观测的一部分，模型能看到并改口。
+            """
+            # 传整个 state，而不是只传 messages：InjectedState 注入的就是这里给的那个字典，
+            # 只传 messages 的话工具里 state.get("user_id") 全是空串——订单、设备、保修
+            # 这些按身份过滤的工具会一律「查无此人」（真实踩过）。
+            output = tool_node.invoke(dict(state))
+            new_messages = list(output.get("messages") or [])
+            observations = list(state.get("observations") or [])
+            calls = {call.get("id"): call for message in state.get("messages") or []
+                     if isinstance(message, AIMessage)
+                     for call in (getattr(message, "tool_calls", None) or [])}
+            for message in new_messages:
+                if not isinstance(message, ToolMessage):
+                    continue
+                try:
+                    payload = json.loads(message.content)
+                except Exception:  # noqa: BLE001 - 工具必须返回信封；解析不了就包成一个错误
+                    payload = {"ok": False, "data": None, "evidence": [],
+                               "error": {"code": "unavailable", "message": "工具返回格式异常"},
+                               "meta": {}}
+                payload["tool"] = message.name or (calls.get(message.tool_call_id, {}) or {}).get("name", "")
+                payload["args"] = (calls.get(message.tool_call_id, {}) or {}).get("args", {})
+                # call_id 让前端能把 tool.result 对上同一条 tool.call 时间线。
+                payload["call_id"] = message.tool_call_id
+                observations.append(payload)
+            # 写操作草稿：prepare_* 工具的返回里带 pending_action，这里把它抬到 state。
+            # 工具函数本身不能写 state，所以「准备态」必须由节点搬运。
+            pending = None
+            for observation in reversed(observations):
+                data = observation.get("data") or {}
+                if observation.get("ok") and isinstance(data.get("pending_action"), dict):
+                    pending = data["pending_action"]
+                    break
+            update: dict = {"messages": new_messages, "observations": observations,
+                            "step_count": int(state.get("step_count") or 0) + 1}
+            if pending is not None:
+                update["pending_action"] = pending
+            return update
+
+        return tools_node
 
     def direct_node(state: AgentState) -> dict:
         """固定模板回答：ask_user（追问）与 escalate_to_human（转人工）。
@@ -431,8 +453,6 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
 
     builder = StateGraph(AgentState)
     builder.add_node("router", router_node)
-    builder.add_node("plan", plan_node)
-    builder.add_node("tools", tools_node)
     builder.add_node("direct", direct_node)
     builder.add_node("compose", compose_node)
     builder.add_node("verify", verify_node)
@@ -441,13 +461,35 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
     builder.add_node("confirm", confirm_node)
     builder.add_node("commit", commit_node)
 
+    # 每个域一条「决策 ↔ 工具」循环；router 指向对应的入口节点。
     builder.add_edge(START, "router")
-    builder.add_edge("router", "plan")
-    builder.add_conditional_edges("plan", route_after_plan,
-                                  {"tools": "tools", "compose": "compose"})
-    builder.add_conditional_edges("tools", route_after_tools,
-                                  {"plan": "plan", "direct": "direct",
-                                   "confirm": "confirm"})
+    domain_map = {}
+    for domain, group in groups.items():
+        plan_name, tools_name = f"plan_{domain}", f"tools_{domain}"
+        builder.add_node(plan_name, make_plan_node(domain, group))
+        domain_map[domain] = plan_name
+        if group:
+            builder.add_node(tools_name, make_tools_node(group))
+            builder.add_conditional_edges(plan_name, route_after_plan,
+                                          {"tools": tools_name, "compose": "compose"})
+            builder.add_conditional_edges(tools_name, route_after_tools,
+                                          {"plan": plan_name, "direct": "direct",
+                                           "confirm": "confirm"})
+        else:
+            # 闲聊域没有工具：决策完直接进表达。
+            builder.add_conditional_edges(plan_name, route_after_plan,
+                                          {"tools": "compose", "compose": "compose"})
+
+    def route_after_router(state: AgentState) -> str:
+        """按 router 判定的域选入口；未知域回落到 guide。
+
+        这里返回的是「域名」而不是节点名：条件边按映射表把域名翻成入口节点，
+        返回节点名会找不到 key（LangGraph 的映射表两边都要对上）。
+        """
+        domain = state.get("domain") or "guide"
+        return domain if domain in domain_map else "guide"
+
+    builder.add_conditional_edges("router", route_after_router, domain_map)
     # 确认闸门：interrupt 恢复后执行提交，再由表达节点把结果说清楚。
     builder.add_edge("confirm", "commit")
     builder.add_edge("commit", "compose")
