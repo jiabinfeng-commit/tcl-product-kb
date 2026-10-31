@@ -76,7 +76,7 @@ model_patterns:
     examples: ["TCL C11", "TCL X11"]
 
 # ⚠️ 已知问题：本正则也会命中门锁的 C10/X9 —— 形态天然同形，
-#    只能靠 context_hints + URL 分区消歧。见 docs/01-Step2-数据方案.md
+#    只能靠 context_hints + URL 分区消歧。见 docs/01-技术细节.md §3.1（型号两级）
 
 # 尺寸/容量等「量纲参数」的候选词（用于从文本里定位数值）
 quantity_hints:

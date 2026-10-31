@@ -1,120 +1,108 @@
-# TCL 产品知识平台
+# TCL 产品知识平台 · 星澜商城
 
-把散落在各处的 TCL 产品知识（规格书、说明书、FAQ、客服话术、故障码表、售后政策、宣传物料）汇聚成一个**可检索、可问答、可参数对比、可溯源**的内部知识平台。
+把散落的说明书、参数表、故障资料汇聚成**可检索、可问答、可参数对比、可溯源**的知识平台；并在同一份数据之上，用一个虚构品牌「星澜 / XINGLAN」的演示商城，把「选、买、装、修、到店」串起来。
 
-覆盖品类：电视、显示器、空调、冰箱、洗衣机、智能门锁（多品类，且**加品类不用改代码**）。
+覆盖品类：电视、显示器、空调、冰箱、洗衣机、智能门锁（6 个品类，**加品类只改配置**）。
 
-
-## 当前状态（2026-10-16 实测）
-
-- 当前实库 **56款产品 / 365条参数 / 88项参数定义**；**359/365**条参数有文档外键，6条历史T8E参数缺出处仍如实保留。
-- 当前资料 **486份、7,834个活跃切片**：原基线485份/7,793块，加一份真实上传PDF的41块。空调P0已从1型号/5参数提升为 **13型号/40参数**。
-- 新页面及真实接口已验收：产品参数浏览、统一提问分流、最多三款对比、资料和原文浏览、上传进度与重试；桌面与手机布局均已检查。
-- 上传支持PDF、DOCX、TXT、MD、HTML、CSV，单文件25MiB，界面每批10个。真实上传新增5款电视、5条额定功率，物理页码和原文可追溯；上传50项零网络回归、7项真实全链路验收通过。
-- 用户最新指定向量模型为云端 **qwen3.7-text-embedding-flash（1024维）**，生成/散文抽取仍为 **glm-5**。配置已切换，flash尚未全量准备、未做独立检索gold评测；新增“检索设置”提供明确的手动准备与用量保护，切换模型不自动调用全量云API。旧模型分数不代表flash。
-- 上一模型`qwen3.7-text-embedding`的历史验证：原16题7指标保持基线（路由14/16，其余六项100%），17项检索回归全绿；固定holdout证据Recall@5为4/6，无答案检索拒答3/4。完整结果和失败样本保留在docs/08、docs/12。
-- LLM与embedding只调用现有配置的云API，不下载模型权重；扫描页仅复用本机已有RapidOCR权重，不自动下载。
-- 新增多模型隔离缓存、部分语义覆盖+全量关键词检索、持久用量账本；添加/切换模型不自动付费准备。预算20项、模型管理17项、集成8项、上传50项、检索17项和前端19项正式验证通过；真实API6/6、当前flash关键词回退下16题7指标保持基线。真实flash小批次、设置截图与重启验证通过：保存1段1024维、计315 tokens、人工1600上限触发本地暂停；上限恢复1m不自动继续。
-
-- 后续文档泛化补充已合入：完整原格/型号、PDF字符bbox与真实网格、云端只提坐标而本地证明型号—字段—值归属；未知表头、单位列和非法JSON类型有独立回归。39项变体、32项候选、11项版面、50项上传回归通过。
-- 真实4PDF的64项所选字段，规则修订前20正确/3错/41漏，当前40正确/0错/24漏；新两PDF首次12项仍固定2正确/0错/10漏，后用已保存真实glm响应本地重放为11正确/0错/1漏，是已知回归而非新盲测或完整实时端到端。未来任意版面不保证全部抽取，缺口保留原文供检索。
-- 已核对真实PDF并修正6条存量洗衣机字段：power→heating_power，仅改字段key，365条数值与来源保持、其余359完整行不变；已备份、事务核对，重跑无修改。全行hash因语义key修正而改变，不能冒称全部字段未变。迁移后6款真实参数标签、两题SQL/拒答及完整glm-5原16题再次通过。
-- 核心依赖清单已经补齐、OCR独立列出；唯一tclkb环境实际导入10项核心/7项OCR及TestClient均通过，pip check无冲突，无需为当前功能补装核心包。`scripts/check_runtime.py`离线自检，不读密钥、不下载模型。
-- 电商改造 P1 已完成：新增 14 张商业表（`shop_*` / `crm_*` / `svc_order` / `conv_*`）与只读商城 API；56 个 SKU、库存、18 条促销、12 家门店全部带 `is_mock` 演示标记（门店在 P7 已扩为 20 家 / 6 城）。官网 268 个产品页无可挖售价（JSON-LD Offer.price 全空），真实价格 0 条，种子价按确定性规则生成。新增 `shop_check_phase1.py` 8/8，原有回归不受影响。见 **docs/17-电商P1商业数据底座.md**。
-- 电商改造 P2 已完成：`frontend/`（Vue 3 + Vite）构建后由 FastAPI 托管在 `/shop/`，含首页/分类筛选/详情（参数与出处）/购物车/订单，原问答页 `/` 并行可用。购物车与订单暂存本机。商品图按型号精确匹配官网缓存页，仅 3/56 命中，其余明确占位。真实浏览器 24 项端到端检查通过，390px 无横向溢出。见 **docs/18-电商P2商城前端.md**。
-- 电商改造 P3-A 已完成：导购 Agent 第一版**不调 LLM**——规则抽取品类/预算/尺寸/容量/匹数/公斤/能效，SQL 过滤后逐条回查参数表，推荐理由带文档名、页码与可打开出处；参数缺失标「暂未收录」，无候选时如实拒答并给放宽建议。故障/说明书问题走 HybridIndex 原文检索，不做生成式总结。新增 `/shop/guide` 页面与 `POST /api/shop/guide`、`POST /api/shop/knowledge`；19 题金标题 12 项检查（含事实逐条回查数据库）全部通过。见 **docs/19-电商P3导购Agent.md**。
-- 电商改造 P3-B 已完成：抽出四个只读工具（`search_products` / `get_product` / `compare_products` / `search_docs`），自然语言导购与结构化工具共用同一份筛选逻辑；LLM 只把需求解析成 JSON 草稿，Pydantic + 本地范围校验后失败自动回退规则，19 题录制回放与规则结果一致；同一批工具经 `mcp==2.3.0` 暴露为 stdio MCP Server，真实客户端 18/18 通过；页面新增规则/模型切换、来源徽章与工具 trace 面板。见 **docs/20-电商P3B工具层与MCP.md**。
-- 电商改造 P3-C / P3-C+ 已完成：多轮会话落库、约束继承、迟到规格补解析、结构化追问（每会话最多 2 次）；会话保留 30 天，启动时与每日 03:00 清理，消息级联删除。见 **docs/22-P3C-多轮澄清.md**。
-- 电商改造 P4 已完成：4 个场景配置（母婴/老人/租房/小户型），每条参数偏好必须能在说明书指定页找到原文，启动时校验失败即拒绝启动；支持能效与品类否定（作用域不确定时明说「没理解」而不是猜）；无候选时可点击放宽建议直接重试；一句话多意图只提示不拆分；新增 mock 身份选择器，会话按 `X-Demo-User` 隔离。新增 `shop_check_phase4.py` 18/18。见 **docs/25-P4-场景与身份.md**。
-- 电商改造 P5 已完成：购物车与订单写入服务端，下单只预留库存（`reserved`）、mock 支付才实扣，取消/30 分钟超时释放预留；条件 UPDATE 保证并发不超卖（10 单抢 3 件恰好成功 3 单），下单幂等 5 分钟防连点；前端令牌按演示身份保存，购物车/订单页支持改数量、下单、模拟支付与取消。新增 `shop_check_phase5_write.py` 11/11，真实浏览器全链路通过。见 **docs/26-P5-交易闭环.md**。
-- 电商改造 P6 已完成：售后 Agent 与导购、问答三流分派（红线/售后信号 → 售后，其余沿用原 `route()`）；拆机/电路/制冷剂/燃气四类红线关键词前置拦截，命中即固定转人工、不给建议、不建单，且本会话锁死；mock CRM 设备三台，确认型号后只用说明书原文给步骤（每步带文档与页码），检索不到明确拒答；用户显式 `confirmed=true` 才写一张 mock 工单，重复确认幂等；售后事务统一 3 秒 `statement_timeout`。新增 `/shop/aftersales` 页面与 `shop_check_phase6.py` 19/19，真实浏览器全流程通过。见 **docs/27-P6-售后Agent.md**。
-- 电商改造 P7 已完成：门店种子扩为 20 家 / 6 城（北京 4、上海 4、广州 3、深圳 3、成都 3、杭州 3），只按城市匹配、不做定位，品类只影响排序；留资写 `shop_lead`（城市、手机号、意向品类、来源会话），手机号可留空并按 `sha256` 固定规则生成、同条件可复现；`/shop/admin/leads` 只读工作台按城市筛选、分页，手机号后端脱敏，无鉴权且页面明示。新增 `/shop/stores` 页面、幂等迁移 `migrate_p7.py` 与 `shop_check_phase7.py` 12/12，真实浏览器全链路通过。见 **docs/28-P7-线下导流.md**。
-- 电商改造 P8 已完成：新增 `e2e_shopping.py`（29 项）与 `e2e_aftersales.py`（27 项），用 TestClient 走完整 HTTP 栈；`scripts/check_all.sh` 串起 12 个确定性回归套件、2 条端到端与前端构建（生成层接入后共 16 个环节，最近一次 **16/16 通过、退出码 0**），运行后测试数据自动清理。真实模型评测不混入离线回归。见 **docs/29-P8-总评测与交付.md**。
-- 智能回复与有依据生成 已完成：新增生成层 `src/tclkb/shop/narrative.py`——模型只负责把已查到的事实说得自然（导购）或从说明书原文里挑选步骤（售后），型号、价格、库存、页码由服务端逐项核对，任何一项不合格就整体回退模板；导购与售后前端默认走真实模型，API 默认仍为规则模式，红线分支永不调用模型。新增 `shop_check_narrative.py` 21/21。见 **docs/30-智能回复与有依据生成.md**。
-
-本轮交付、上传提示和验证边界见 **docs/12-本轮交付记录.md**。flash迁移结果以新增的实际验收记录为准；早期Step1/2、P0和上一模型的快照保留用于解释演进。
+**三条铁律**：查不到 ≠ 不支持；必须带出处；检索不到就拒答。它们优先于召回率、话术自然度和交付速度。
 
 ---
 
-## 先读这个
+## 当前状态（2026-10-31）
 
-**`docs/00-技术思路.md`** —— 为什么这么设计、每个决策的取舍、初学者会踩的坑。
-**`docs/01-Step2-数据方案.md`** —— 数据从哪来、两条被真实数据推翻的假设。
-**`docs/02-踩坑记录.md`** —— 按层面分类的实测问题及可迁移规则，包含空调专用抽取补充记录。
-**`docs/03-Step3-参数抽取.md`** —— 归一化层（型号消歧 + 值归一化）与表格抽取思路。
-**`docs/04-阅读指南.md`** —— **读哪些文件、按什么顺序、读到什么程度**。
-**`docs/05-Git推送配置.md`** —— Git 配置与 ghproxy 安全说明。
-**`docs/06-数据库打通.md`** —— PostgreSQL 接通、建表、同步配置、冒烟测试。
-**`docs/08-Step4-检索问答.md`** —— 结构感知切块、云端混合检索、固定金标评测和失败样本；保留去模板复盘。
-**`docs/09-Step5-7-8-服务与评测.md`** —— 意图路由、FastAPI 服务、评测体系（含 6 个被评测逼出来的 bug）。
-**`docs/10-项目交接说明.md`** —— **给 Codex / 接手方**：进度 / 环境 / 代码地图 / 任务规格 / 已知坑 / 验证基线（含 P4–P8 电商交接快照）。
-**`docs/12-本轮交付记录.md`** —— 参数补充、页面、上传、多模型预算保护与泛化回归的交付记录。
-**`docs/16-电商导购改造计划书.md`** —— 从知识平台到「商城 + 对话导购/售后 Agent」的总计划与分期。
-**`docs/17-电商P1商业数据底座.md`** —— 商业表、价格挖掘结论、只读商城 API 与验证记录。
-**`docs/18-电商P2商城前端.md`** —— Vue 商城交付、商品图匹配边界与真实浏览器验证记录。
-**`docs/19-电商P3导购Agent.md`** —— 导购 Agent 的约束抽取、证据模型、拒答规则、RAG 工具与 19 题回归。
-**`docs/20-电商P3B工具层与MCP.md`** —— 工具注册表、对比与 trace、LLM 抽取与回退、MCP 适配与验证。
-**`docs/21-业务需求说明书-已实现范围.md`** —— **业务视角**：已实现功能的规则表、主流程、验收例子与待确认项（含 P5 §09、P6 §09B、P7 §09C；不含 P8 的承诺）。
-**`docs/22-P3C-多轮澄清.md`** —— 会话状态、约束继承、迟到规格补解析、结构化追问与 13 项回归。
-**`docs/25-P4-场景与身份.md`** —— 场景配置与出处校验、否定作用域、放宽重试、多意图提示、演示身份与 18 项回归；同时记录与 docs/23/24 的 5 处偏差。
-**`docs/26-P5-交易闭环.md`** —— 服务端购物车、预留/实扣/释放、订单状态机、幂等与并发、前端接入与 11 项交易回归；同时记录与 docs/23/24 的 7 处偏差。
-**`docs/27-P6-售后Agent.md`** —— 三流分派、红线四类与锁死、mock 设备、检索门槛与步骤抽取、报修确认与幂等、语句超时、前端接入与 19 项回归；同时记录与 docs/23/24 的 7 处偏差与已知限制。
-**`docs/28-P7-线下导流.md`** —— 20 家门店 / 6 城、只按城市匹配、留资字段与可复现 mock 号码、只读脱敏工作台、API 与前端、12 项回归；同时记录迁移偏差（docs/23 称无需改表）与已知限制。
-**`docs/29-P8-总评测与交付.md`** —— 两条端到端脚本的断言清单、`check_all.sh` 的 15 个环节与实测结果、本轮修复、交付边界与交接建议。
-**`docs/30-智能回复与有依据生成.md`** —— 生成层分工（模型只表达与挑选，事实仍来自数据库）、导购与售后的校验规则表、失败回退、红线不调模型、前端默认值与 21 项回归。
+| 维度 | 现状 |
+|---|---|
+| 知识库 | 305 款产品、1,038 条参数、88 项参数定义；271 份说明书 PDF，解析语料 265 份 |
+| 检索索引 | BM25 10,352 块 + 上传增量 41 块 = 活跃 10,393 块，语义覆盖 100%；`hybrid_rrf`（BM25 + 全库余弦 + RRF） |
+| 向量存储 | Milvus Lite `data/index/milvus.db`（`TCLKB_VECTOR_BACKEND=milvus`，默认仍可切回 `npy`） |
+| 模型 | 嵌入：本机 Ollama `bge-m3:latest`（1024 维，免费）；生成：云端 `deepseek-flash` |
+| 商城 | 305 个在售 SKU、20 家门店 / 6 城；全部虚构品牌与 mock 数据 |
+| 账户 | P9 手机号 + 密码登录（PBKDF2）、地址、收藏、优惠券、评价、物流、退款；`X-Demo-User` 演示旁路保留 |
+| Agent | P10 LangGraph 工具循环：4 域 14 工具、证据闭包、确认闸门、Postgres 断点恢复、SSE、MCP |
+| 回归 | `bash scripts/check_all.sh` **21/21 通过**（含前端构建、MCP、端到端导购/售后） |
 
-代码只是结论。看不懂设计，代码就是一堆文件。
+---
+
+## 能做什么
+
+| 能力 | 用户看到什么 | 入口 |
+|---|---|---|
+| 参数查询 / 型号对比 | 参数值 + 文档名 + 页码；未收录写「暂未收录」 | `/` |
+| 说明书问答 | 原文片段与出处；检索不到明确拒答 | `/` |
+| 导购 | 规则 + 模型解析需求，候选带证据、缺失标 `unknown`、无证据不硬推、可点击放宽 | `/shop/guide`、商城右下角抽屉 |
+| 交易 | 服务端购物车、结算、库存预留/实扣、幂等与防超卖、物流、退款 | `/shop/cart`、`/shop/checkout`、`/shop/orders` |
+| 账户 | 注册登录、地址簿、收藏、优惠券、评价展示 | `/shop/login`、`/shop/account` |
+| 售后 | 四类红线转人工；按说明书原文给步骤；显式确认后建 mock 工单 | `/shop/aftersales` |
+| 门店与留资 | 按城市匹配 20 家演示门店；留资只读脱敏工作台 | `/shop/stores`、`/shop/admin/leads` |
+| 智能客服 | 一个入口承接导购/查单/售后；写操作先出确认卡 | 抽屉、`/shop/guide`、`/shop/aftersales` |
+
+---
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/00-架构总览.md`](docs/00-架构总览.md) | 系统上下文、模块地图、数据流、存储布局、关键架构决策 |
+| [`docs/01-技术细节.md`](docs/01-技术细节.md) | 数据管线、抽取归一化、检索与向量后端、ModelStore、Agent、交易、P9、测试运维 |
+| [`docs/02-业务说明.md`](docs/02-业务说明.md) | 角色与流程、导购/交易/售后/门店规则、账户体系、验收指标、演示边界 |
+| [`docs/Agent代码导读.md`](docs/Agent代码导读.md) | 从 `agent/graph.py` 到 `runtime.py`、`tools.py`、`verify.py` 的阅读路线 |
 
 ---
 
 ## 快速开始
 
-已有本机数据、数据库与BM25文本索引时，可用唯一tclkb环境启动。
-语义向量仅在与选中模型配置匹配且有预算时启用；缺失或暂停不阻断基本查询：
+前提：本机 PostgreSQL（OrbStack 的 `rag-postgres`，库 `tcl_product`）、Ollama 已拉取 `bge-m3`、Node 已安装前端依赖。
 
 ```bash
 cd /Users/fengjiabin/PycharmProjects/tcl-product-kb
 PY=/Users/fengjiabin/.workbuddy/binaries/python/envs/tclkb/bin/python3
 
-$PY scripts/check_runtime.py --require-ocr
-$PY scripts/check_categories.py
-$PY scripts/step7_check_uploads.py
+# 1. 依赖（按需）
+$PY -m pip install -r requirements.txt
+$PY -m pip install -r requirements-agent.txt -r requirements-mcp.txt
+$PY -m pip install -r requirements-milvus.txt      # 用 Milvus Lite 时才需要
+$PY -m pip install -r requirements-ocr.txt         # 扫描版 PDF 才需要
+
+# 2. 环境变量（写在项目根 .env；只列变量名）
+#    TCLKB_PG_PASSWORD=...
+#    DEEPSEEK_API_KEY=...
+#    TCLKB_VECTOR_BACKEND=milvus
+#    TCLKB_MILVUS_URI=/Users/fengjiabin/PycharmProjects/tcl-product-kb/data/index/milvus.db
+
+# 3. 启动（8000 端口请由你自己启动；临时调试换端口）
 PYTHONPATH=src $PY -m uvicorn tclkb.serve.app:app --host 127.0.0.1 --port 8000
-```
+# 或：$PY scripts/dev_server.py --port 8010
 
-浏览器打开`http://127.0.0.1:8000`。PostgreSQL使用OrbStack中的`rag-postgres`，
-仅操作本项目`tcl_product`；数据库和云端模型凭据由既有环境变量/`.env`安全加载。
-上述上传回归默认禁止真实云与PostgreSQL访问。正常文档问答可能调用云端生成；
-已准备语义索引时也会请求查询向量。完整语义自检见docs/10，不属于启动必跑项。
+# 4. 前端（开发 5173；构建产物由 FastAPI 托管在 /shop/）
+npm --prefix frontend install
+npm --prefix frontend run build
 
-需要重新生成数据产物时，先预览抽取，再按依赖顺序入库和建索引。
-以下是明确的重建操作，最后一步会调用云API；日常启动不运行：
-
-```bash
-$PY scripts/step3_init_db.py
-$PY scripts/step3_load_db.py --dry-run
-$PY scripts/step3_load_db.py
-$PY scripts/step4_build_index.py
-$PY scripts/step4_build_vectors.py --workers 4
-```
-
-云向量构建20条/批、4并发，逐批缓存到`data/index/cloud_embedding_cache.sqlite`；
-成功批次可在重跑时复用。构建消耗云API额度，但不下载模型权重、不重新抓原始资料。
-更换模型后使用其独立缓存与索引，绝不混合不同空间。日常在页面“检索设置”中
-明确点击“按预算准备/继续准备”才逐批请求；未准备部分仍走全库关键词检索，参数
-SQL与原文不受向量覆盖影响。模型管理索引保存在`data/index/model_store/`，
-预算账本在`data/index/embedding_usage.sqlite`；上限默认1,000,000 tokens，只是
-本应用保护，不能代表云控制台免费余额。调整上限不会清零历史或自动启动构建。
-详细环境、完整检查和冻结评测见docs/10与docs/08。
-
-电商改造（P1–P8）的离线总回归不需要先启动服务：
-
-```bash
+# 5. 健康检查与离线回归
+curl -s http://127.0.0.1:8000/api/health
 bash scripts/check_all.sh
 ```
 
-它会串起各期回归、两条端到端脚本与前端构建；任一环节失败仍会跑完其余环节，最后统一返回退出码。
-最近一次 16/16 通过（含生成层），详见 `docs/29-P8-总评测与交付.md` 与 `docs/30-智能回复与有依据生成.md`。真实模型评测需要 API 与预算，不在此脚本内。
+浏览器打开 `http://127.0.0.1:8000`（知识问答）和 `http://127.0.0.1:8000/shop/`（商城）。演示账号见 `docs/02-业务说明.md` §7。
+
+### 重建数据产物
+
+日常启动不需要重建；以下操作会改 `data/` 与索引，按需执行：
+
+```bash
+$PY scripts/step2e_parse_manual_files.py --dry-run   # 先看有哪些新 PDF
+$PY scripts/step2e_parse_manual_files.py             # 解析说明书 → data/parsed/manuals.jsonl
+$PY scripts/step3_init_db.py                         # 建表/同步品类与参数（幂等）
+$PY scripts/step3_load_db.py --dry-run && $PY scripts/step3_load_db.py
+$PY scripts/step4_build_index.py                     # 切块 + BM25 → data/index/bm25.json
+```
+
+向量由 ModelStore 管理，不在 BM25 脚本里：
+
+- 页面「检索设置」手动准备/继续；构建完成才切换代际，旧代保留可回滚。
+- 命令行重建当前 Milvus 索引：`$PY scripts/step4_migrate_vectors_milvus.py --keep-cache`（备份 → 复位 → 用缓存补缺失 → 读回校验；全量重算约 25 分钟，复用缓存约 6 分钟）。
+- `scripts/step4_build_vectors.py` 是旧版 npy 路径（写 `cloud_vectors.npy`），只在明确需要 npy 时使用。
+- 嵌入走本机 Ollama，不消耗云额度；缓存按「配置指纹 + 文本 SHA-256」存在 `data/index/cloud_embedding_cache.sqlite`。
+- 迁移脚本（`migrate_p5/p7/p9/p10.py`）与 `migrate_comments.py --check` 均可重复执行；新增表/列必须有 `COMMENT ON`。
 
 ---
 
@@ -122,183 +110,72 @@ bash scripts/check_all.sh
 
 ```
 tcl-product-kb/
-├── docs/
-│   └── 00-技术思路.md          ★ 先读这个
+├── docs/                 4 份文档（架构 / 技术细节 / 业务 / Agent 代码导读）
 ├── config/
-│   ├── settings.yaml           全局配置（存储、模型、检索参数）
-│   └── categories/             ★ 品类定义，加品类只加这里的文件
-│       ├── tv.yaml
-│       ├── monitor.yaml
-│       ├── air_conditioner.yaml
-│       ├── refrigerator.yaml
-│       ├── washer.yaml
-│       └── smart_lock.yaml
+│   ├── settings.yaml     模型、检索阈值、Agent 预算、切块
+│   ├── categories/       6 个品类定义（加品类只加这里的文件）
+│   └── scenarios/        4 个导购场景（偏好必须能指到说明书原文）
 ├── src/tclkb/
-│   ├── config/
-│   │   ├── schemas.py          配置的 Pydantic 模型 + 校验规则
-│   │   └── loader.py           配置加载 + 品类注册中心
-│   ├── domain/
-│   │   └── models.py           领域模型（Product/Document/Chunk/ParamValue…）
-│   ├── ingest/                 【Step 2】文档接入与解析
-│   │   ├── uif.py              ★ 统一中间格式（ParsedDoc / Block）
-│   │   ├── fetcher.py          合规抓取器（限速 + 缓存 + robots 检查）
-│   │   ├── html_parser.py      HTML → UIF（三层去壳）
-│   │   ├── sitemap.py          sitemap 解析 + URL 分类 + 型号收割
-│   │   └── uploads.py          六格式解析、原文核验、冲突保留、幂等入库
-│   ├── storage/
-│   │   └── ddl.sql             数据库表结构（EAV + 物化视图）
-│   ├── extract/                【Step 3】参数抽取（表格、行级重建、空调能效页）
-│   ├── normalize/              【Step 3】型号/数值归一化
-│   ├── retrieve/               【Step 4】混合检索、model_store多模型、budget账本及增量发布
-│   └── serve/                  【Step 5/7】API、路由、目录、持久上传队列和Web
-├── scripts/
-│   ├── check_categories.py     Step 1 自检
-│   ├── step2_harvest.py        Step 2 数据源 + 型号 + 正则
-│   ├── step3_load_db.py        参数抽取与幂等入库
-│   ├── step4_build_index.py    切块与BM25
-│   ├── step4_build_vectors.py  云向量与逐批断点缓存
-│   ├── step4_check_retrieval.py 17项检索边界回归
-│   ├── step4_eval_retrieval.py 独立固定gold检索评测
-│   ├── step7_check_uploads.py  50项上传零网络回归及显式真实验收入口
-│   └── step8_eval.py           原16题端到端评测
-└── data/
-    ├── raw/                    既有原始资料不改写；uploads/保存新上传内容SHA文件
-    ├── parsed/                 解析后的 UIF
-    ├── extracted/              抽取结果（含型号清单）
-    ├── index/                  基线BM25/云向量、断点缓存、uploads任务及delta manifest
-    └── eval/                   评测产物
+│   ├── config/           配置模型与加载器
+│   ├── domain/           领域模型（Product/Document/Chunk/Provenance…）
+│   ├── ingest/           多格式解析为统一 UIF
+│   ├── extract/          参数抽取（表格、行投影、能效页）
+│   ├── normalize/        型号消歧与数值/单位归一化
+│   ├── retrieve/         BM25、嵌入、RRF、ModelStore、Milvus Lite
+│   ├── serve/            FastAPI、路由、问答管线、上传、商城/Agent API
+│   ├── shop/             导购、会话、交易、售后、账户、门店、展示与渲染
+│   ├── agent/            LangGraph 图、工具、证据校验、SSE、checkpoint
+│   └── storage/          DDL、迁移、数据库连接
+├── frontend/             Vue 3 + Vite 商城与智能客服
+├── scripts/              流水线、迁移、回归、评测、端到端
+└── data/                 raw / parsed / extracted / index / eval（可重建，不入库）
 ```
 
 ---
 
-## 三个设计原则（详见 docs/00）
+## 设计原则
 
 | 原则 | 一句话 | 落点 |
 |---|---|---|
-| **品类无关** | 加品类不改代码 | `config/categories/*.yaml` |
-| **离线/在线分离** | 抽取慢、问答快，两条链路解耦 | `ingest`+`extract` / `retrieve`+`serve` |
-| **按问题类型分流** | 参数查询走 SQL，文档问答才走 RAG | `domain/models.py::Intent` |
+| **事实与表达分离** | 参数、价格、库存、页码由代码给；模型只负责说自然 | `shop/narrative.py`、`agent/verify.py` |
+| **品类无关** | 加品类不改核心代码 | `config/categories/*.yaml` |
+| **离线 / 在线分离** | 抽取与嵌入慢且可失败，检索与问答只读已发布索引 | `ingest`+`extract` / `retrieve`+`serve` |
+| **按问题类型分流** | 参数与对比走 SQL，文档问答才走 RAG | `serve/router.py`、`serve/pipeline.py` |
+| **写操作必须先确认** | 加购、报修由用户显式确认后才落库，重复确认幂等 | `agent/graph.py` 确认闸门 |
 
 ---
 
-## Step 1 已交付
+## 阶段与状态
 
-- [x] 项目骨架（分层目录）
-- [x] 6个品类配置，参数维度以后续配置自检结果为准（初期定义已持续补充）
-- [x] 配置校验层（Pydantic）——错误**在加载时**就报错
-- [x] 品类注册中心 + 跨品类一致性检查
-- [x] 领域模型（含 `Provenance` 溯源结构、`QueryPlan` 意图计划）
-- [x] 数据库 DDL（EAV 核心表 + 物化视图补性能）
-- [x] 自检脚本，实测「加品类不改代码」
-
-### Step 1 的三个"意外收获"
-
-写自检脚本的过程中，**校验层抓出了三个配置错误**（都是配置的问题，不是代码的问题）：
-
-| # | 问题 | 谁来抓的 |
+| 阶段 | 内容 | 状态 |
 |---|---|---|
-| 1 | `apf` 是无量纲比值，却被要求给单位 | Pydantic 校验 → 改成显式声明 `dimensionless: true` |
-| 2 | `75Q10K` / `98X11H` 匹配不上自己写的正则 | **正则与示例自检** → 正则假设错了（以为是"数字-字母-数字"，实际是"字母-数字-字母"） |
-| 3 | `backlight_zones` 是计数，不是可换算量纲 | 同上 → 显式声明无量纲 |
-
-> 这三个错误如果留到 Step 3 抽取阶段才暴露，你要花几小时跑流水线才发现"怎么什么都没抽出来"。
-> **这就是"错误要早暴露"的具体收益。**
-
-（该结论已被 Step 2 用真实数据大幅修正，见下文。）
-
----
-
-## Step 2 已交付
-
-- [x] 合规抓取器（robots 检查 + 限速 + 缓存）
-- [x] sitemap 解析与数据源盘点（931 条 URL → 284 个产品页 + 55 篇博客）
-- [x] **统一中间格式 UIF**（`ParsedDoc` / `Block`）
-- [x] HTML 解析器（三层去壳，实测 3148 字 → 1470 字纯正文）
-- [x] **6 份品类配置的型号正则全部用真实数据重写**
-- [x] 真实型号收割 + 正则验证脚本
-
-### Step 2 的两条核心结论（历史发现，详见 docs/01）
-
-**① 我凭想象写的正则，在真实数据上漏报 90%。**
-
-| 品类 | 改前漏报 | 改后漏报 |
-|---|---|---|
-| 洗衣机 | 41/41（**100%**） | 3（经核实非真漏） |
-| 冰箱 | 44/45 | **0** |
-| 电视 | 40/44 | **0** |
-| 门锁 | 7/15 | **0** |
-| 空调 | 38/56 | 21（经核实非型号） |
-
-早期官网页面出现的形态：电视系列为 `C11`/`X11`/`Q8E`（最初按想象只匹配 `55C655` 会漏掉这些候选）；
-冰箱是 `R491P8-U`（营销名）；洗衣机是 `G100P12-HDI`。
-
-> **教训：任何"凭经验写规则"的环节，必须先看一眼真实数据。**
-
-**② 型号正则「在原理上」无法区分品类。**
-
-```
-电视：  C11
-门锁：  C10
-冰箱：  C10 SS
-```
-
-字符形态完全相同 → 信息不足 → 换更复杂的正则也没用。
-
-**正确架构是职责分离**：
-- 型号正则 → 只负责**召回候选**（宁可多召）
-- 上下文消歧层 → 负责**判定品类**，证据优先级：
-  - ★★★ **URL 分区**（`/tvs/...` 是站点自己标的，最可靠）
-  - ★★ 品类词（文本里的"电视""空调"，已落到 `context_hints` 字段）
-  - ★ 参数名线索
-
-### Step 2 初期发现的数据缺口（保留历史原因）
-
-| 缺口 | 情况 |
-|---|---|
-| **产品规格表** | 早期产品页静态正文没有规格表，关键词计数全是导航链接；后续参数转向真实说明书抽取。教训仍是：计数不等于数据存在 |
-| **显示器** | 早期中国站sitemap样本为0，不能凭当时的空样本证明型号规则；后续已用说明书补充验证 |
-| **型号 vs 尺寸** | 早期误将C11系列当成完整型号；现已区分`normalized=85C11`、`series=C11`、`size_hint=85`，禁止55/85寸参数塌缩 |
+| P1 | 商业数据底座（14 张表、SKU/库存/促销/门店种子） | ✅ |
+| P2 | Vue 商城前端，FastAPI 托管 `/shop/` | ✅ |
+| P3 | 导购 Agent、只读工具层、MCP、多轮澄清 | ✅ |
+| P4 | 场景、否定、放宽重试、演示身份 | ✅ |
+| P5 | 交易闭环（预留/实扣/释放、防超卖、幂等） | ✅ |
+| P6 | 售后 Agent（三流分派、红线、工单确认） | ✅ |
+| P7 | 门店与留资、脱敏只读工作台 | ✅ |
+| P8 | 端到端与离线总回归体系 | ✅ |
+| P9 | 商城增强：账户、地址、收藏、优惠券、评价、物流、退款 | ✅ |
+| P10 | Agent 改造：工具循环、证据闭包、确认闸门、断点恢复、SSE | ✅ |
+| 后续 | 真实支付/售后坐席、短信与风控、P9 专项回归、Agent P95 优化 | 未承诺，见 `docs/02` §13 |
 
 ---
 
-## 阅读顺序（建议）
+## 演示与合规边界
 
-1. `docs/00-技术思路.md` —— 建立全局观（架构与决策取舍）
-2. `docs/01-Step2-数据方案.md` —— 数据方案与两条被推翻的假设
-3. `config/categories/tv.yaml` —— 看"数据长什么样"（含真实型号与 context_hints）
-4. `src/tclkb/config/schemas.py` —— 看"怎么约束数据"
-5. `src/tclkb/ingest/uif.py` —— 看"中间格式为什么这么设计"
-6. `src/tclkb/ingest/html_parser.py` —— 看"去壳三层策略"
-7. `src/tclkb/ingest/fetcher.py` —— 看"合规抓取怎么做"
-8. `src/tclkb/domain/models.py` —— 看"业务概念怎么表达"
-9. `src/tclkb/storage/ddl.sql` —— 看"数据怎么落库"
-10. `scripts/step2_harvest.py` —— 看"怎么用真实数据验证自己的假设"
+- 商城品牌「星澜 / XINGLAN」、展示型号 `XL-*`、门店、地址、电话均为虚构；价格、库存、促销、订单、CRM、设备、工单、留资均带 `is_mock`，**不代表真实经营信息**。
+- 不接真实支付、不开票、不对接仓库/快递；不接真实售后坐席、不派单、不远程控制设备。
+- 演示身份 `X-Demo-User` 可自报，**不是鉴权**；`/shop/admin/leads` 工作台无登录控制。上线前必须移除旁路、补齐鉴权、短信验证与限流。
+- 不输出密钥；模型密钥只从环境变量读取。导购/售后会话保留 30 天，启动时与每日 03:00 清理。
 
 ---
 
-## 环境约束（本机实测）
+## 环境约束
 
-- macOS / Apple Silicon，物理内存 16GB
-- 容器运行时是 **OrbStack**，本项目只操作`rag-postgres`中的`tcl_product`；训练不属于本轮工作，后续先确认目标和资源
-- 在线模型统一调用云端接口：生成/散文抽取使用`glm-5`；最新指定向量模型`qwen3.7-text-embedding-flash`仅保存1段、未全量准备/检索gold评测。密钥从配置指定的环境变量加载，不下载模型权重；OCR仅复用已有RapidOCR权重。
-- Git remote 必须保持 SSH：`git@github.com:jiabinfeng-commit/tcl-product-kb.git`。不要改为 HTTPS；全局镜像重写规则会把 HTTPS 请求改道至第三方。
-- Python：`/Users/fengjiabin/.workbuddy/binaries/python/envs/tclkb/bin/python3`。
-
----
-
-## 路线图
-
-| Step | 内容 | 状态 |
-|---|---|---|
-| 1 | 骨架 + 品类配置 + 数据模型 | ✅ 完成 |
-| 2 | 数据源发现 + 解析层 + 正则修正 | ✅ 已覆盖现有语料 |
-| 3 | 参数抽取 + 上下文消歧 + 归一化 | ✅ 本轮空调补充与上传严格抽取已入库，冲突不覆盖旧值 |
-| 4 | 云端向量 + BM25 + RRF问答 | ✅ 功能完成、上一模型已冻结评测；flash未全量准备/未做检索gold评测；多模型/额度保护正式回归通过；真实小批次与重启均通过；当前flash手动暂停 |
-| 5 | 意图路由 | ✅ 完成；保留SQL/文档问答分流 |
-| 6 / P2 | 序列标注 + LoRA微调 | 未开展；开始前先确认目标与云端资源/执行范围 |
-| 7 | Web前端 + 服务化 | ✅ 新页面、真实双查询及持久上传流水线已验收，见docs/12 |
-| 8 | 评测体系 | ✅ 原16题7指标、20题固定gold、17项检索回归、50项上传回归及7项真实上传验收；多模型/额度保护正式回归与真实API6项通过；真实小批次与重启均通过；当前flash手动暂停 |
-| P3 | 扩投影仪等品类 | 未开展；新增配置仍需真实资料验证 |
-
-已知边界保留：6条历史T8E参数缺出处、部分扫描资料尚需专项解析；上一模型验证中童锁召回不足、
-上一模型手机刷机负例仍可能检出门锁联网段落；真实上传保留第3页无文字、首批云抽取失败和候选未通过核验三条提示。泛化修订仍有24/64规则漏抽、真实响应回归1/12漏抽；保留原文，不以猜测补齐。详见docs/08、docs/10和本轮交付记录。
+- macOS / Apple Silicon，16GB 内存；容器运行时 OrbStack，本项目只操作 `rag-postgres` 里的 `tcl_product`。
+- Python 解释器：`/Users/fengjiabin/.workbuddy/binaries/python/envs/tclkb/bin/python3`（源码运行需 `PYTHONPATH=src`）。
+- 本机 Ollama `127.0.0.1:11434` 提供 `bge-m3:latest`；生成走云端 `https://api.deepseek.com`。
+- Milvus Lite 的 `milvus.db` 单进程独占：服务在跑时，自检脚本要么停服务，要么用 `check_all.sh` 的临时快照。
+- Git remote 必须保持 SSH：`git@github.com:jiabinfeng-commit/tcl-product-kb.git`。本机全局规则会把 HTTPS 地址改写到第三方镜像，不要改成 HTTPS。
