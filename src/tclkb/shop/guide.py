@@ -26,6 +26,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from ..serve import catalog
 from . import knowledge, multi_intent, negation, narrative, scenarios, store
 
 # 品类口语词 → 品类 id。只做「命中即认为提到」，不做优先级；
@@ -506,6 +507,21 @@ def _param_number(param: dict) -> float | None:
     return float(match.group(1)) if match else None
 
 
+def _size_from_hint_or_model(sku: dict, model: str) -> float | None:
+    """屏幕尺寸兜底：知识库的 size_hint 优先，其次才从型号名猜。
+
+    为什么需要这一层：商城扩容后大量新型号（如 Q8E、V8E）的说明书
+    没有抽出 screen_size 参数，型号名里也不含尺寸数字；
+    但知识库的 products.size_hint 已登记了档位（来自型号解析），
+    用它可以把「尺寸未知」压到最少，避免 75 寸查询混进 55 寸机器。
+    仍属 identity 证据（不伪造参数表出处）。
+    """
+    hint = str(sku.get("size_hint") or "").strip()
+    if hint.isdigit():
+        return float(hint)
+    return _model_size_inches(model)
+
+
 def _model_size_inches(model: str) -> float | None:
     """从型号名开头猜尺寸：75T7E → 75，PID32... → 32，L55... → 55。
 
@@ -575,11 +591,11 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
             unit = param.get("unit") or ""
             via = "parameter"
         else:
-            actual = _model_size_inches(model)
+            actual = _size_from_hint_or_model(sku, model)
             via = "identity" if actual is not None else ""
     elif slot.kind == "monitor_size_in":
-        # 显示器参数表没有可靠的尺寸字段，统一从型号名开头取。
-        actual = _model_size_inches(model)
+        # 显示器参数表没有可靠的尺寸字段：先看知识库尺寸档位，再从型号名开头取。
+        actual = _size_from_hint_or_model(sku, model)
         via = "identity" if actual is not None else ""
     elif slot.kind == "volume_l":
         # 冰箱先看总容积，再看冷藏室容积；冷冻室不拿来冒充「300 升」。
@@ -634,7 +650,7 @@ def _match_slot(slot: Slot, detail: dict) -> dict:
         fact = {
             "kind": "identity", "key": "model", "name": "型号", "value": shown_model,
             "slot": slot.label,
-            "note": f"{shown_model} 的型号名标注 {actual:g} 档位；参数表未单独收录该规格",
+            "note": f"{shown_model} 的型号或尺寸档位标注 {actual:g} 档；参数表未单独收录该规格",
             "source": None,
         }
     return {"status": "match", "fact": fact}
@@ -886,8 +902,13 @@ def select_candidates(constraints: Constraints, limit: int = 3) -> dict:
     """按约束筛选并装配候选。
 
     自然语言导购和工具层（toolkit）共用这一份实现：
-    先 SQL 过滤品类/预算/库存，再逐商品核对槽位与能效，
-    参数缺失只标 unknown，不因为「查不到」就判不支持。
+    先 SQL 过滤品类/预算/库存，再逐商品核对槽位与能效。
+
+    未知参数的处理分两层，避免「查不到就拒答」和「查不到就硬推」两种错误：
+        · 候选只差某个附加槽位 → 保留，标注「暂未收录」；
+        · 用户明确提出的所有槽位对该商品都拿不出证据 → 不推荐，
+          单独计数（unknown_only），由上层在回复里如实说明，
+          而不是说「不支持」。
     """
     # 品类总量不叠加预算/库存，用于拒答时说明「一共多少，筛完剩多少」。
     total_in_category = store.list_products(category=constraints.category, limit=1)["total"]
@@ -900,15 +921,30 @@ def select_candidates(constraints: Constraints, limit: int = 3) -> dict:
         limit=60,
     )
     candidates: list[dict] = []
+    # 一次取回这批候选的知识库参数：逐个调用 product_detail 会重复扫文档全表，
+    # 扩容到 300+ 商品后单次推荐会超过 Agent 单轮软超时。
+    knowledge_map = catalog.products_by_ids(
+        [sku["product_id"] for sku in listed["products"]])
+    # 用户提了槽位、但该商品对所有槽位都只有 unknown 的数量：
+    # 这些商品不能当推荐结果（没有一条能对上用户的条件），
+    # 但要在回复里说明「暂未收录」，与「不支持」区分开。
+    unknown_only = 0
     for sku in listed["products"]:
-        # 第二层硬过滤：槽位与能效。参数缺失不算 mismatch，保留并标 unknown。
-        detail = store.product_detail(sku["product_id"])
-        if detail is None:
+        # 列表接口已经带回价格、库存与展示型号，这里只补知识库参数。
+        product = knowledge_map.get(sku["product_id"])
+        if product is None:
             continue
+        # 第二层硬过滤：槽位与能效。参数缺失不算 mismatch，保留并标 unknown。
+        detail = {"sku": sku, "product": product}
         matched = [_match_slot(slot, detail) for slot in constraints.slots]
         energy = _match_energy(detail, constraints.energy_level,
                                constraints.excluded_energy_levels)
         if any(item["status"] == "mismatch" for item in matched) or energy["status"] == "mismatch":
+            continue
+        # 所有槽位都拿不出证据 → 不算候选，只计数。至少命中一个槽位才保留，
+        # 这样「1.5 匹空调」不会把制冷量未知的机器当成 1.5 匹推给用户。
+        if constraints.slots and all(item["status"] == "unknown" for item in matched):
+            unknown_only += 1
             continue
         if energy["fact"]:
             matched.append(energy)
@@ -939,6 +975,8 @@ def select_candidates(constraints: Constraints, limit: int = 3) -> dict:
         "candidates": candidates[:max(1, min(limit, 6))],
         "total_in_category": total_in_category,
         "total_matched": total_matched,
+        # 因槽位信息未收录而未列入推荐的商品数（回复里要如实告知）
+        "unknown_only": unknown_only,
     }
 
 
@@ -1115,6 +1153,12 @@ def _respond(constraints: Constraints, message: str, limit: int = 3,
     if not candidates:
         reply = (f"在 {constraints.category_name} 的 {total_in_category} 个在售型号里，"
                  f"没有找到同时满足「{constraints.summary()}」的型号。")
+        # 槽位信息缺失不等于「不支持」：把这类商品数量说清楚，避免用户误以为没有。
+        unknown_only = selection.get("unknown_only", 0)
+        if unknown_only:
+            labels = "、".join(slot.label for slot in constraints.slots)
+            reply += (f"另有 {unknown_only} 款的{labels}暂未收录，"
+                      "无法确认是否满足，所以没有列入推荐。")
         return {
             "mode": "recommend",
             "message": message, "constraints": constraints.to_dict(), "candidates": [],
@@ -1131,6 +1175,11 @@ def _respond(constraints: Constraints, message: str, limit: int = 3,
     reply = (f"按「{constraints.summary()}」在 {total_in_category} 个在售"
              f"{constraints.category_name}里筛出 {len(candidates)} 个候选。"
              "推荐理由只引用参数表、产品资料与商城在售价；没有收录的规格会明确标注。")
+    unknown_only = selection.get("unknown_only", 0)
+    if unknown_only:
+        labels = "、".join(slot.label for slot in constraints.slots)
+        reply += (f"另有 {unknown_only} 款的{labels}暂未收录，"
+                  "无法确认是否满足，已排除在推荐之外。")
     next_question = ""
     if constraints.budget_max is None and constraints.budget_min is None:
         next_question = "预算大概多少？告诉我上限，我可以再缩小范围。"

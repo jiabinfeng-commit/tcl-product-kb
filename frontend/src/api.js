@@ -87,27 +87,6 @@ export const shopApi = {
   createReview: (body) => post('/reviews', body),
   /** 商城概览 */
   stats: () => get('/stats'),
-  /**
-   * 自然语言导购。
-   * extractor='rule' 用规则解析；'llm' 让模型先解析、失败自动回退规则。
-   * 返回值里的 reply 已带出处，sources/relaxations 供页面做辅助展示。
-   */
-  guide: (message, limit = 3, extractor = 'rule') =>
-    post('/guide', { message, limit, extractor }),
-  /** 说明书原文检索：返回片段与出处，不做生成式改写 */
-  knowledge: (query, categoryId = '', topK = 3) =>
-    post('/knowledge', { query, category_id: categoryId, top_k: topK }),
-
-  /** 新建多轮会话：返回 session_id、初始状态与欢迎语 */
-  createSession: () => post('/sessions', {}),
-  /** 读取会话与最近消息，用于刷新页面后恢复对话 */
-  session: (sessionId) => get(`/sessions/${sessionId}`),
-  /**
-   * 推进一轮多轮导购。
-   * 后端会继承上一轮约束，并可能返回 clarification（结构化追问）。
-   */
-  sessionMessage: (sessionId, message, limit = 3, extractor = 'rule') =>
-    post(`/sessions/${sessionId}/messages`, { message, limit, extractor }),
 
   // ---- 账户 / 地址 / 收藏 / 优惠券 ----
   /** 注册并直接登录：返回 {token, user} */
@@ -181,26 +160,8 @@ export const shopApi = {
   refundOrder: (orderId, reason = '') =>
     post(`/orders/${orderId}/refund`, { reason }),
 
-  // ---- P6 售后接口 ----
-  /** 三流分派：返回 {stream, intent, reason}，用于排查一句话该进哪个入口 */
-  route: (q) => get('/route', { q }),
-  /** 新建售后会话：返回 session_id、欢迎语与名下设备 */
-  createAftersalesSession: () => post('/aftersales/sessions', {}),
-  /** 读取售后会话与最近消息，刷新页面后恢复对话 */
-  aftersalesSession: (sessionId) => get(`/aftersales/sessions/${sessionId}`),
-  /**
-   * 推进一轮售后对话：红线 → 确认型号 → 排障步骤 → 报修草稿。
-   * mode：'llm'（默认，演示走真实模型整理步骤，校验不过后端自动回退原文）
-   *       / 'rule'（纯原文步骤，不调用模型）。
-   */
-  aftersalesMessage: (sessionId, message, mode = 'llm') =>
-    post(`/aftersales/sessions/${sessionId}/messages`, { message, mode }),
-  /**
-   * 确认报修：必须显式传 confirmed=true，否则后端 400。
-   * 重复调用幂等返回同一张工单，不会重复写库。
-   */
-  createServiceOrder: (sessionId) =>
-    post('/service-orders', { session_id: sessionId, confirmed: true }),
+  // P6 的旧售后接口（/aftersales/*、/route、/service-orders）在后端仍保留，
+  // 但前端的旧售后页已下线，调用方只剩智能客服（/agent/*），这里不再暴露。
 
   // ---- P7 线下导流 ----
   /** 按城市匹配门店；city 为空时只返回可选城市列表 */

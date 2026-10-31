@@ -378,6 +378,31 @@ class ShopPhase5WriteChecks(unittest.TestCase):
                  db_one("SELECT count(*) FROM shop_cart")[0])
         self.assertEqual(before, after)
 
+    # ---------- ⑫ 演示订单种子 ----------
+    def test_12_demo_orders_seeded_idempotently(self):
+        """演示身份必须有历史订单，且种子重复执行不新增行。
+
+        为什么单列一条：助手问「我的订单」时查的是同一张表。演示身份没有订单，
+        用户看到的就是「查不到」——看起来像功能坏了，其实是数据断层。
+        """
+        from tclkb.shop import demo_orders
+
+        first = demo_orders.ensure_orders()
+        second = demo_orders.ensure_orders()
+        self.assertEqual(second["inserted"], 0, "重复执行又插入了新订单")
+        self.assertEqual(second["missing"], 0, "演示订单所需的 SKU/地址缺失")
+        self.assertEqual(second["skipped"], len(demo_orders.DEMO_ORDERS),
+                         "第二次执行应该全部命中已存在订单")
+
+        demo = order_write.list_orders("demo-user")
+        statuses = {order["status"] for order in demo["orders"]}
+        self.assertIn("completed", statuses, "demo-user 缺少已完成订单")
+        self.assertIn("shipped", statuses, "demo-user 缺少在途订单，物流演示走不通")
+        for order in demo["orders"]:
+            self.assertTrue(order["is_mock"], "演示订单必须标 is_mock")
+            self.assertTrue(order["items"], "订单没有明细，详情页会空白")
+        # 首次运行时 first 可能全是 skipped（种子早已写过），不做 inserted 断言。
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

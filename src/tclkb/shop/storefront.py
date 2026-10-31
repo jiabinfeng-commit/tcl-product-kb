@@ -29,6 +29,24 @@ from ..storage import pg
 BRAND = "星澜"
 BRAND_EN = "XINGLAN"
 
+# 商品渲染图版本号：写进图片 URL 的 r 参数，专门用来击穿浏览器缓存。
+# 渲染图响应带 Cache-Control: max-age=86400，只改后端画法而不改 URL，
+# 用户浏览器会继续拿旧图一整天；因此每次调整画法就把这个数字 +1。
+RENDER_URL_VERSION = "2"
+
+
+def render_url(product_id: int, variant: int = 0) -> str:
+    """商品渲染图的相对地址（前端按 API_BASE 拼接）。
+
+    参数：
+        product_id  商品主键；
+        variant     0 主图 / 1 细节图 / 2 场景图。主图不带 v 参数，
+                    与后端默认值一致，URL 更短也更好读。
+    """
+    if variant:
+        return f"/api/shop/render/{product_id}.svg?v={variant}&r={RENDER_URL_VERSION}"
+    return f"/api/shop/render/{product_id}.svg?r={RENDER_URL_VERSION}"
+
 # 品类展示名与主题色。主题色只用于渲染图，不参与业务判断。
 CATEGORY_META: dict[str, dict] = {
     "tv": {"name": "电视", "accent": "#1f6feb", "screen": "4K 超高清"},
@@ -138,12 +156,19 @@ def _accent(category_id: str) -> str:
 # 型号/规格推导
 # ============================================================
 
-def tv_size(model: str, size_hint: str | None) -> int:
-    """电视尺寸：优先用知识库的 size_hint，再从型号里取两位数字。"""
-    if size_hint:
-        return _as_int(size_hint, 55)
-    match = re.search(r"(\d{2})", model)
-    return _as_int(match.group(1), 55) if match else 55
+def tv_size(model: str, size_hint: str | None) -> int | None:
+    """电视尺寸（英寸）：size_hint 优先，其次只认型号开头（可带 L/PID 前缀）的两位数字。
+
+    为什么不能全型号搜索数字：扩容后出现的 Q8E、X11、G90L 等型号里，
+    数字不是尺寸档位（X11 不是 11 寸电视），用 search 会造出
+    「星澜 11 英寸 4K 电视」这种不存在的商品。拿不准时返回 None，
+    由上层写「暂未收录」，宁缺毋滥。
+    """
+    hint = _as_int(size_hint, 0) if size_hint else 0
+    if hint:
+        return hint
+    match = re.match(r"^(?:PID|L)?(\d{2})", model or "")
+    return int(match.group(1)) if match else None
 
 
 def ac_power(model: str) -> tuple[int, int]:
@@ -188,7 +213,11 @@ def display_model_for(category_id: str, model: str, product_id: int,
     """生成虚构展示型号；尾字母来自 product_id，尽量保持同品类内唯一。"""
     letter = "ABCDEFGHJKLMNPQRSTUVWXYZ"[product_id % 23]
     if category_id == "tv":
-        return f"XL-{tv_size(model, size_hint)}A{product_id % 10}"
+        # 尺寸可确定时把档位写进型号（XL-75A5）；确定不了用商品号占位，
+        # 绝不猜一个尺寸，避免展示型号与真实商品对不上。
+        size = tv_size(model, size_hint)
+        code = size if size else f"TV{product_id % 100:02d}"
+        return f"XL-{code}A{product_id % 10}"
     if category_id == "air_conditioner":
         capacity, horses = ac_power(model)
         return f"XL-KFR{capacity // 100}{letter}"
@@ -209,7 +238,10 @@ def product_title(category_id: str, model: str, product_id: int,
     """根据品类与型号拼出对外销售标题（虚构品牌）。"""
     shown = display_model_for(category_id, model, product_id, size_hint)
     if category_id == "tv":
-        return f"{BRAND} {tv_size(model, size_hint)}英寸 4K 超高清智能电视 {shown}"
+        size = tv_size(model, size_hint)
+        # 尺寸未知时标题不写英寸数（不虚构规格），只保留「4K 超高清智能电视」。
+        prefix = f"{size}英寸 " if size else ""
+        return f"{BRAND} {prefix}4K 超高清智能电视 {shown}"
     if category_id == "air_conditioner":
         _, horses = ac_power(model)
         return f"{BRAND} {horses}匹 新一级能效 变频冷暖空调 {shown}"
@@ -277,8 +309,9 @@ def _derived_highlights(category_id: str, model: str,
                         size_hint: str | None) -> list[dict]:
     """从型号推导出的核心参数，作为真实参数缺失时的补充。"""
     if category_id == "tv":
+        size = tv_size(model, size_hint)
         return [
-            {"label": "屏幕尺寸", "value": f"{tv_size(model, size_hint)} 英寸"},
+            {"label": "屏幕尺寸", "value": f"{size} 英寸" if size else "暂未收录"},
             {"label": "分辨率", "value": "4K 超高清"},
             {"label": "刷新率", "value": "120Hz"},
             {"label": "智能系统", "value": "星澜 OS"},
@@ -404,9 +437,8 @@ def build_content(product_id: int, category_id: str, model: str,
         "rating": rating,
         "sales_count": sales,
         "warranty": _warranty(category_id),
-        "main_image": f"/api/shop/render/{product_id}.svg",
-        "gallery": [f"/api/shop/render/{product_id}.svg?v=1",
-                    f"/api/shop/render/{product_id}.svg?v=2"],
+        "main_image": render_url(product_id, 0),
+        "gallery": [render_url(product_id, 1), render_url(product_id, 2)],
         "is_featured": category_id in FEATURED_CATEGORIES
                        and _seed_int("feature", str(product_id)) % 3 == 0,
         "sort_weight": _seed_int("weight", str(product_id)) % 1000,
@@ -791,102 +823,364 @@ def _safe(text) -> str:
     return html.escape(str(text), quote=True)
 
 
-def _screen_fragment(x: int, y: int, w: int, h: int, accent: str) -> str:
-    """电视/显示器屏幕内容：抽象渐变与几何色块。"""
-    return f"""
-    <defs>
-      <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#0b1b33"/>
-        <stop offset="0.55" stop-color="{accent}"/>
-        <stop offset="1" stop-color="#7fd7e8"/>
-      </linearGradient>
-    </defs>
-    <rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="url(#screen)"/>
-    <circle cx="{x + w * 0.72:.0f}" cy="{y + h * 0.36:.0f}" r="{h * 0.22:.0f}"
-            fill="#ffffff" opacity="0.16"/>
-    <path d="M{x} {y + h * 0.78:.0f} Q{x + w * 0.3:.0f} {y + h * 0.55:.0f}
-             {x + w * 0.55:.0f} {y + h * 0.8:.0f} T{x + w} {y + h * 0.68:.0f}
-             L{x + w} {y + h} L{x} {y + h} Z" fill="#ffffff" opacity="0.10"/>
-    <rect x="{x + w * 0.08:.0f}" y="{y + h * 0.1:.0f}" width="{w * 0.18:.0f}"
-          height="{h * 0.045:.0f}" rx="{h * 0.02:.0f}" fill="#ffffff" opacity="0.35"/>
+# ============================================================
+# SVG 商品渲染图
+# ============================================================
+#
+# 设计取舍（为什么不做「真实照片」）：
+#   1) 全店品牌是虚构的（星澜 / XINGLAN），贴真实厂商照片等于把真实品牌
+#      的机身上 logo 带进页面，与虚构口径冲突；
+#   2) 没有可商用的图片源，抓图也不在本次改造范围内；
+#   3) 所以商品图由后端**确定性生成 SVG**：同一 product_id 永远得到同一张图，
+#      不依赖网络、不占磁盘、可缓存。
+#
+# 前端给渲染图加了 mix-blend-mode: multiply（见 styles.css），
+# 因此这里**不铺整块背景色**——只用柔光、投影和细线构形，
+# 深色卡片底上不会出现一块浅色矩形。
+
+# 每个品类的候选配色组：(主色, 辅色)。
+# 同品类内按 product_id 轮换，让商品卡在列表里呈现不同色调 ——
+# 这是「没有真实照片时」最有效的差异化手段，且不引入任何外部资源。
+PRODUCT_TONES: dict[str, list[tuple[str, str]]] = {
+    "tv": [("#1f6feb", "#8fd6ee"), ("#28407a", "#9cc3ff"),
+           ("#0f5f86", "#8adbe6"), ("#4b3fa0", "#b3a6ff")],
+    "air_conditioner": [("#0e9f8a", "#9be7d8"), ("#147d8a", "#a7dfe8"),
+                        ("#3c8f6a", "#b8e6c9"), ("#1b6f9c", "#9ed4ec")],
+    "refrigerator": [("#3d6fd8", "#a9c4ff"), ("#2b7a9c", "#9fdcf0"),
+                     ("#5a5fb8", "#c0b9ff"), ("#3f7f6a", "#b0e2cf")],
+    "washer": [("#7a5af8", "#c9b8ff"), ("#5468c8", "#b7c6ff"),
+               ("#8a4fa8", "#d8b3ea"), ("#3f7fa8", "#addcf2")],
+    "monitor": [("#2f80ed", "#9cc8ff"), ("#404f8f", "#b3c2ff"),
+                ("#217a8c", "#9fdbe8"), ("#6a4fb3", "#c9b6ff")],
+    "smart_lock": [("#b7791f", "#e9cf9a"), ("#8a6a2f", "#ddc9a0"),
+                   ("#5c6b7a", "#c3ccd6"), ("#94641f", "#e6d3ae")],
+}
+
+
+def _tone(product_id: int, category_id: str) -> tuple[str, str]:
+    """取该商品的 (主色, 辅色)。
+
+    同品类内按 product_id 轮换配色：没有真实照片时，
+    列表里同一品类的商品靠色调 + 尺寸 + 规格角标区分开，
+    否则整页卡片看起来像同一张占位图。
+    取模保证确定性：同一商品每次渲染得到同一组颜色。
+    """
+    tones = PRODUCT_TONES.get(category_id) or PRODUCT_TONES["tv"]
+    return tones[product_id % len(tones)]
+
+
+def _spec_text(category_id: str, model: str, size_hint: str | None) -> str:
+    """把型号里的关键规格提炼成角标短文案（85" / 3 匹 / 520 L / 10 kg）。
+
+    解析不出来时返回品类兜底词，保证角标永远有内容、不出现 None。
+    """
+    if category_id == "tv":
+        size = tv_size(model, size_hint)
+        # 尺寸未知时不写假数字，角标退回品类兜底词。
+        return f'{size}"' if size else "智能"
+    if category_id == "monitor":
+        return f'{monitor_inch(model)}"'
+    if category_id == "air_conditioner":
+        return f"{ac_power(model)[1]} 匹"
+    if category_id == "refrigerator":
+        return f"{fridge_liters(model)} L"
+    if category_id == "washer":
+        return f"{washer_kg(model):g} kg"
+    return "智能"
+
+
+def _defs(accent: str, secondary: str) -> str:
+    """一张图共用的渐变定义：机身、屏幕、玻璃、柔光与地面投影。
+
+    全部使用固定的 id（body/screen/glass/halo/floor）：
+    每个请求只渲染一张 SVG，不存在同页 id 冲突。
+    """
+    return f"""<defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#eef3f9"/>
+      <stop offset="1" stop-color="#cfd9e6"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a1424"/>
+      <stop offset="0.55" stop-color="{accent}"/>
+      <stop offset="1" stop-color="{secondary}"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#243348"/>
+      <stop offset="0.6" stop-color="#0d1726"/>
+      <stop offset="1" stop-color="#1b2a3d"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.42" r="0.55">
+      <stop offset="0" stop-color="{accent}" stop-opacity="0.20"/>
+      <stop offset="0.6" stop-color="{secondary}" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="{secondary}" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="floor" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#0b1520" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0b1520" stop-opacity="0"/>
+    </radialGradient>
+  </defs>"""
+
+
+def _backdrop(variant: int, accent: str) -> str:
+    """构图底：三种变体各自的环境元素。
+
+    variant 0：棚拍 —— 中心柔光 + 地面投影；
+    variant 1：细节 —— 浅色面板托底（参数引线画在左侧留白处）；
+    variant 2：场景 —— 墙面、地板、窗与绿植剪影，营造居家感。
+    """
+    if variant == 1:
+        return """
+    <rect x="70" y="70" width="860" height="860" rx="36" fill="#ffffff" opacity="0.55"/>
+    """
+    if variant == 2:
+        return f"""
+    <rect x="110" y="150" width="780" height="592" rx="18" fill="#ffffff" opacity="0.35"/>
+    <rect y="742" width="1000" height="258" fill="#dfe7f1" opacity="0.55"/>
+    <rect x="250" y="236" width="170" height="250" rx="12" fill="#eaf3fd" opacity="0.85"/>
+    <line x1="335" y1="236" x2="335" y2="486" stroke="#cfdcea" stroke-width="6" opacity="0.8"/>
+    <circle cx="826" cy="296" r="74" fill="#fff4dc" opacity="0.75"/>
+    <path d="M760 700 C740 640 750 600 770 570" stroke="#a8c3ac" stroke-width="8"
+          fill="none" stroke-linecap="round" opacity="0.65"/>
+    <ellipse cx="770" cy="566" rx="30" ry="16" fill="#b7cdb9" opacity="0.7"
+             transform="rotate(-24 770 566)"/>
+    <ellipse cx="742" cy="626" rx="26" ry="13" fill="#c5d8c6" opacity="0.7"
+             transform="rotate(28 742 626)"/>
+    <rect x="742" y="700" width="56" height="60" rx="10" fill="#c9d6c8" opacity="0.8"/>
+    <ellipse cx="500" cy="802" rx="290" ry="44" fill="url(#floor)"/>
+    """
+    return """
+    <circle cx="500" cy="430" r="300" fill="url(#halo)"/>
     """
 
 
-def _appliance_fragment(category_id: str, accent: str) -> str:
-    """按品类绘制家电轮廓；坐标围绕 1000×1000 画布中心。"""
-    if category_id == "tv":
-        return f"""
-        <rect x="230" y="300" width="540" height="320" rx="20" fill="#121a26"/>
-        {_screen_fragment(248, 318, 504, 284, accent)}
-        <rect x="478" y="620" width="44" height="34" fill="#202a36"/>
-        <rect x="372" y="652" width="256" height="12" rx="6" fill="#2a3542"/>
-        <ellipse cx="500" cy="700" rx="210" ry="18" fill="#0b1520" opacity="0.10"/>
-        """
-    if category_id == "air_conditioner":
-        return f"""
-        <rect x="250" y="330" width="500" height="150" rx="40" fill="#ffffff"
-              stroke="#d7e1ee" stroke-width="4"/>
-        <rect x="286" y="446" width="428" height="18" rx="9" fill="#c9d7e8"/>
-        <path d="M320 486 C380 540, 470 540, 520 486" stroke="{accent}"
-              stroke-width="6" fill="none" opacity="0.45" stroke-linecap="round"/>
-        <path d="M380 510 C430 560, 510 560, 560 510" stroke="{accent}"
-              stroke-width="6" fill="none" opacity="0.28" stroke-linecap="round"/>
-        <circle cx="700" cy="372" r="9" fill="{accent}" opacity="0.7"/>
-        <ellipse cx="500" cy="640" rx="200" ry="18" fill="#0b1520" opacity="0.08"/>
-        """
-    if category_id == "refrigerator":
-        return f"""
-        <rect x="330" y="250" width="340" height="520" rx="30" fill="#fbfdff"
-              stroke="#d7e1ee" stroke-width="4"/>
-        <line x1="330" y1="470" x2="670" y2="470" stroke="#dde6f1" stroke-width="4"/>
-        <rect x="604" y="330" width="14" height="110" rx="7" fill="#b9c8da"/>
-        <rect x="604" y="500" width="14" height="110" rx="7" fill="#b9c8da"/>
-        <rect x="372" y="286" width="120" height="10" rx="5" fill="{accent}" opacity="0.35"/>
-        <ellipse cx="500" cy="790" rx="220" ry="20" fill="#0b1520" opacity="0.08"/>
-        """
-    if category_id == "washer":
-        return f"""
-        <rect x="300" y="270" width="400" height="480" rx="34" fill="#ffffff"
-              stroke="#d7e1ee" stroke-width="4"/>
-        <circle cx="500" cy="540" r="132" fill="#dce6f2"/>
-        <circle cx="500" cy="540" r="104" fill="#c3d4e6"/>
-        <circle cx="500" cy="540" r="78" fill="url(#drum)"/>
-        <defs>
-          <radialGradient id="drum" cx="0.4" cy="0.35" r="0.8">
-            <stop offset="0" stop-color="#9fb4cc"/>
-            <stop offset="1" stop-color="#6f8aa8"/>
-          </radialGradient>
-        </defs>
-        <rect x="340" y="318" width="320" height="46" rx="16" fill="#eef3f9"/>
-        <circle cx="610" cy="341" r="10" fill="{accent}"/>
-        <rect x="352" y="336" width="110" height="10" rx="5" fill="#b9c8da"/>
-        <ellipse cx="500" cy="780" rx="210" ry="18" fill="#0b1520" opacity="0.08"/>
-        """
-    if category_id == "monitor":
-        return f"""
-        <rect x="250" y="300" width="500" height="300" rx="16" fill="#121a26"/>
-        {_screen_fragment(266, 316, 468, 268, accent)}
-        <rect x="468" y="600" width="64" height="80" fill="#202a36"/>
-        <rect x="380" y="680" width="240" height="14" rx="7" fill="#2a3542"/>
-        <ellipse cx="500" cy="720" rx="190" ry="16" fill="#0b1520" opacity="0.08"/>
-        """
-    # 智能门锁及其他品类
+def _tv_fragment(accent: str, secondary: str, model: str, size_hint: str | None) -> str:
+    """电视：屏幕宽高比固定 16:9，尺寸越大画得越大；细边框 + 底座 + 落地投影。
+
+    构图以「底座落在 y=764」为基准向上排布，保证不同尺寸的电视
+    都站在同一条地平线上，列表里对比尺寸时视觉一致。
+    """
+    # 尺寸未知时按 65 英寸画（只影响插画比例，不代表商品规格）。
+    size = tv_size(model, size_hint) or 65
+    width = max(480.0, min(760.0, 450.0 + (size - 32) * 4.8))
+    height = width * 9 / 16
+    x = 500 - width / 2
+    # 底座总高 58（立柱 30 + 底盘 14 + 余量），屏幕底边落在 706
+    y = 706 - height
+    bezel = 9.0
+    sx, sy = x + bezel, y + bezel
+    sw, sh = width - bezel * 2, height - bezel * 2
+    stand = y + height
     return f"""
-    <rect x="400" y="220" width="200" height="560" rx="36" fill="#fbfdff"
+    <ellipse cx="500" cy="778" rx="{width * 0.34:.0f}" ry="18" fill="url(#floor)"/>
+    <rect x="{x:.0f}" y="{y:.0f}" width="{width:.0f}" height="{height:.0f}"
+          rx="14" fill="#0d1522"/>
+    <rect x="{sx:.0f}" y="{sy:.0f}" width="{sw:.0f}" height="{sh:.0f}"
+          rx="5" fill="url(#screen)"/>
+    <path d="M{sx:.0f} {sy:.0f} L{sx + sw * 0.42:.0f} {sy:.0f}
+             L{sx:.0f} {sy + sh * 0.62:.0f} Z" fill="#ffffff" opacity="0.10"/>
+    <circle cx="{sx + sw * 0.78:.0f}" cy="{sy + sh * 0.28:.0f}" r="{sh * 0.16:.0f}"
+            fill="#ffffff" opacity="0.12"/>
+    <rect x="470" y="{stand:.0f}" width="60" height="30" fill="#1a2431"/>
+    <rect x="{500 - width * 0.16:.0f}" y="{stand + 30:.0f}"
+          width="{width * 0.32:.0f}" height="14" rx="7" fill="#22303f"/>
+    """
+
+
+def _monitor_fragment(accent: str, secondary: str, model: str) -> str:
+    """显示器：比电视更薄更小，支架为立柱式，同样以 y=764 为地平线。"""
+    inch = monitor_inch(model)
+    width = max(500.0, min(660.0, 470.0 + (inch - 24) * 8.0))
+    height = width * 0.58
+    x = 500 - width / 2
+    # 立柱 78 + 底盘 13 → 屏幕底边落在 673
+    y = 673 - height
+    bezel = 8.0
+    sx, sy = x + bezel, y + bezel
+    sw, sh = width - bezel * 2, height - bezel * 2
+    stand = y + height
+    return f"""
+    <ellipse cx="500" cy="764" rx="{width * 0.30:.0f}" ry="16" fill="url(#floor)"/>
+    <rect x="{x:.0f}" y="{y:.0f}" width="{width:.0f}" height="{height:.0f}"
+          rx="10" fill="#0d1522"/>
+    <rect x="{sx:.0f}" y="{sy:.0f}" width="{sw:.0f}" height="{sh:.0f}"
+          rx="4" fill="url(#screen)"/>
+    <path d="M{sx:.0f} {sy:.0f} L{sx + sw * 0.38:.0f} {sy:.0f}
+             L{sx:.0f} {sy + sh * 0.66:.0f} Z" fill="#ffffff" opacity="0.10"/>
+    <rect x="474" y="{stand:.0f}" width="52" height="78" fill="#1a2431"/>
+    <rect x="{500 - width * 0.22:.0f}" y="{stand + 78:.0f}"
+          width="{width * 0.44:.0f}" height="13" rx="6.5" fill="#22303f"/>
+    """
+
+
+def _fridge_fragment(accent: str, secondary: str, model: str) -> str:
+    """冰箱：容积越大机身越高；上下双门 + 竖向把手 + 门缝分割线。"""
+    liters = fridge_liters(model)
+    height = max(420.0, min(660.0, 400.0 + (liters - 180) * 0.62))
+    # 宽度按 0.60 比例：低于 0.55 会像衣柜，高于 0.65 会像洗衣机
+    width = height * 0.60
+    x = 500 - width / 2
+    y = 764 - height
+    split = y + height * 0.60
+    return f"""
+    <ellipse cx="500" cy="772" rx="{width * 0.52:.0f}" ry="17" fill="url(#floor)"/>
+    <rect x="{x:.0f}" y="{y:.0f}" width="{width:.0f}" height="{height:.0f}"
+          rx="26" fill="url(#body)" stroke="#cfdbe9" stroke-width="4"/>
+    <line x1="{x:.0f}" y1="{split:.0f}" x2="{x + width:.0f}" y2="{split:.0f}"
           stroke="#d7e1ee" stroke-width="4"/>
-    <rect x="440" y="280" width="120" height="70" rx="18" fill="#eef3f9"/>
-    <circle cx="500" cy="430" r="46" fill="{accent}" opacity="0.18"/>
-    <circle cx="500" cy="430" r="28" fill="{accent}" opacity="0.5"/>
-    <rect x="450" y="560" width="100" height="14" rx="7" fill="#c9d7e8"/>
-    <rect x="450" y="610" width="100" height="14" rx="7" fill="#c9d7e8"/>
-    <ellipse cx="500" cy="800" rx="150" ry="16" fill="#0b1520" opacity="0.08"/>
+    <rect x="{x + width - 52:.0f}" y="{y + 46:.0f}" width="12" height="110"
+          rx="6" fill="#b6c6d8"/>
+    <rect x="{x + width - 52:.0f}" y="{split + 34:.0f}" width="12" height="86"
+          rx="6" fill="#b6c6d8"/>
+    <rect x="{x + 34:.0f}" y="{y + 40:.0f}" width="96" height="9" rx="4.5"
+          fill="{accent}" opacity="0.55"/>
+    <circle cx="{x + width - 44:.0f}" cy="{split + 20:.0f}" r="6"
+            fill="{secondary}" opacity="0.9"/>
+    <rect x="{x + 34:.0f}" y="{split + 40:.0f}" width="70" height="7" rx="3.5"
+          fill="#c7d4e2"/>
+    """
+
+
+def _washer_fragment(accent: str, secondary: str, model: str) -> str:
+    """洗衣机：前开门滚筒，控制面板在上；公斤数越大机身略大。"""
+    kg = washer_kg(model)
+    size = max(360.0, min(470.0, 340.0 + (kg - 7) * 16.0))
+    height = size * 1.14
+    x = 500 - size / 2
+    y = 764 - height
+    drum_cy = y + height * 0.60
+    return f"""
+    <ellipse cx="500" cy="772" rx="{size * 0.50:.0f}" ry="17" fill="url(#floor)"/>
+    <rect x="{x:.0f}" y="{y:.0f}" width="{size:.0f}" height="{height:.0f}"
+          rx="32" fill="url(#body)" stroke="#cfdbe9" stroke-width="4"/>
+    <rect x="{x + 30:.0f}" y="{y + 34:.0f}" width="{size - 60:.0f}"
+          height="{height * 0.17:.0f}" rx="14" fill="#eef3f9"/>
+    <rect x="{x + 48:.0f}" y="{y + 50:.0f}" width="{size * 0.34:.0f}" height="11"
+          rx="5.5" fill="{accent}" opacity="0.55"/>
+    <circle cx="{x + size - 62:.0f}" cy="{y + height * 0.128:.0f}"
+            r="{height * 0.052:.0f}" fill="#ffffff" stroke="#c3d1e0" stroke-width="4"/>
+    <circle cx="500" cy="{drum_cy:.0f}" r="{size * 0.31:.0f}"
+            fill="{secondary}" opacity="0.35"/>
+    <circle cx="500" cy="{drum_cy:.0f}" r="{size * 0.27:.0f}" fill="url(#glass)"/>
+    <path d="M{500 - size * 0.17:.0f} {drum_cy - size * 0.13:.0f}
+             a{size * 0.24:.0f} {size * 0.24:.0f} 0 0 1 {size * 0.20:.0f} {size * 0.06:.0f}"
+          stroke="#ffffff" stroke-width="6" fill="none" opacity="0.22"
+          stroke-linecap="round"/>
+    <circle cx="{x + size - 62:.0f}" cy="{drum_cy + size * 0.30:.0f}" r="10"
+            fill="{accent}" opacity="0.75"/>
+    """
+
+
+def _ac_fragment(accent: str, secondary: str, model: str) -> str:
+    """空调：壁挂式室内机。
+
+    用「墙面投影 + 顶面高光 + 细百叶」三层来制造体积感，
+    否则一整块浅色圆角矩形挂在正中，看起来像一张空白卡片。
+    """
+    horses = ac_power(model)[1]
+    width = max(560.0, min(680.0, 500.0 + float(horses) * 34.0))
+    height = 180.0
+    x = 500 - width / 2
+    y = 400.0
+    # 百叶：出风口里的一组细横线，间距 12，数量随机身高度固定
+    louvres = "".join(
+        f'<line x1="{x + 40:.0f}" y1="{y + height - 74 + i * 10:.0f}"'
+        f' x2="{x + width - 40:.0f}" y2="{y + height - 74 + i * 10:.0f}"'
+        f' stroke="#c3d1e0" stroke-width="3" opacity="0.55"/>'
+        for i in range(4)
+    )
+    return f"""
+    <rect x="{x - 12:.0f}" y="{y + 14:.0f}" width="{width + 24:.0f}" height="{height + 10:.0f}"
+          rx="40" fill="#0b1520" opacity="0.06"/>
+    <rect x="{x:.0f}" y="{y:.0f}" width="{width:.0f}" height="{height:.0f}"
+          rx="36" fill="url(#body)" stroke="#cfdbe9" stroke-width="4"/>
+    <path d="M{x + 36:.0f} {y + 8:.0f} H{x + width - 80:.0f}"
+          stroke="#ffffff" stroke-width="8" opacity="0.85" stroke-linecap="round"/>
+    {louvres}
+    <text x="{x + width - 56:.0f}" y="{y + 62:.0f}" text-anchor="end" font-size="20"
+          letter-spacing="4" fill="#9fb0c4"
+          font-family="Helvetica, Arial, sans-serif">XINGLAN</text>
+    <circle cx="{x + width - 46:.0f}" cy="{y + height - 40:.0f}" r="7"
+            fill="{accent}" opacity="0.7"/>
+    <path d="M{x + width * 0.16:.0f} {y + height + 26:.0f}
+             C{x + width * 0.30:.0f} {y + height + 96:.0f} {x + width * 0.52:.0f} {y + height + 96:.0f} {x + width * 0.62:.0f} {y + height + 26:.0f}"
+          stroke="{accent}" stroke-width="7" fill="none" opacity="0.38"
+          stroke-linecap="round"/>
+    <path d="M{x + width * 0.30:.0f} {y + height + 22:.0f}
+             C{x + width * 0.42:.0f} {y + height + 74:.0f} {x + width * 0.60:.0f} {y + height + 74:.0f} {x + width * 0.70:.0f} {y + height + 22:.0f}"
+          stroke="{secondary}" stroke-width="7" fill="none" opacity="0.32"
+          stroke-linecap="round"/>
+    """
+
+
+def _lock_fragment(accent: str, secondary: str) -> str:
+    """智能门锁：竖长锁体 + 指纹环 + 密码键盘 + 把手。"""
+    x, y, width, height = 386.0, 164.0, 228.0, 600.0
+    rows = []
+    for row in range(3):
+        for col in range(3):
+            rows.append(
+                f'<circle cx="{x + 64 + col * 44:.0f}" cy="{y + 250 + row * 46:.0f}"'
+                f' r="9" fill="#a9b8c9"/>'
+            )
+    keypad = "".join(rows)
+    return f"""
+    <ellipse cx="500" cy="772" rx="120" ry="16" fill="url(#floor)"/>
+    <rect x="{x:.0f}" y="{y:.0f}" width="{width:.0f}" height="{height:.0f}"
+          rx="34" fill="url(#body)" stroke="#cfdbe9" stroke-width="4"/>
+    <circle cx="{x + width / 2:.0f}" cy="{y + 96:.0f}" r="52"
+            fill="none" stroke="{accent}" stroke-width="10" opacity="0.55"/>
+    <circle cx="{x + width / 2:.0f}" cy="{y + 96:.0f}" r="24"
+            fill="{secondary}" opacity="0.55"/>
+    <rect x="{x + 40:.0f}" y="{y + 190:.0f}" width="{width - 80:.0f}" height="10"
+          rx="5" fill="#c7d4e2"/>
+    {keypad}
+    <rect x="{x + width - 44:.0f}" y="{y + 400:.0f}" width="16" height="118"
+          rx="8" fill="#b6c6d8"/>
+    <circle cx="{x + width / 2:.0f}" cy="{y + height - 44:.0f}" r="12"
+            fill="{accent}" opacity="0.65"/>
+    """
+
+
+def _appliance_fragment(category_id: str, accent: str, secondary: str,
+                        model: str, size_hint: str | None) -> str:
+    """按品类分派到具体的家电画法；未知品类画成通用机身。
+
+    所有画法都使用同一套 1000×1000 坐标，商品主体大致落在 x 250–750、
+    y 220–760 的范围内，保证三种变体都能套同一份布局。
+    """
+    if category_id == "tv":
+        return _tv_fragment(accent, secondary, model, size_hint)
+    if category_id == "monitor":
+        return _monitor_fragment(accent, secondary, model)
+    if category_id == "refrigerator":
+        return _fridge_fragment(accent, secondary, model)
+    if category_id == "washer":
+        return _washer_fragment(accent, secondary, model)
+    if category_id == "air_conditioner":
+        return _ac_fragment(accent, secondary, model)
+    if category_id == "smart_lock":
+        return _lock_fragment(accent, secondary)
+    # 未知品类：一个带屏幕的通用机身，避免空白
+    return f"""
+    <rect x="330" y="290" width="340" height="420" rx="30"
+          fill="url(#body)" stroke="#cfdbe9" stroke-width="4"/>
+    <rect x="366" y="330" width="268" height="150" rx="14" fill="url(#screen)"/>
+    <rect x="366" y="516" width="180" height="12" rx="6" fill="{accent}" opacity="0.5"/>
+    <rect x="366" y="552" width="220" height="10" rx="5" fill="#c7d4e2"/>
     """
 
 
 def render_svg(product_id: int, variant: int = 0) -> str | None:
     """生成商品 SVG 图；product_id 不存在或未播种时返回 None。
 
-    variant=0 主图（棚拍风），1 细节图（参数标注），2 场景图（居家背景）。
+    参数：
+        product_id  商品主键，决定配色轮换、尺寸与角落的规格角标；
+        variant     0 主图（棚拍）/ 1 细节图（参数引线）/ 2 场景图（居家）。
+
+    返回：
+        完整 SVG 文本；画布 1000×1000、背景透明，由前端卡片底色透出。
     """
     with pg.connect() as conn, conn.cursor() as cur:
         row = _content_row(cur, product_id)
@@ -900,22 +1194,14 @@ def render_svg(product_id: int, variant: int = 0) -> str | None:
     category_id, model, size_hint = product
     display_model, subtitle = row[0], row[1]
     highlights = row[4] or []
-    accent = _accent(category_id)
+    accent, secondary = _tone(product_id, category_id)
     label = CATEGORY_META.get(category_id, {}).get("screen", "品质家电")
+    spec = _spec_text(category_id, model, size_hint)
+    pill_width = 40 + len(spec) * 16
+    pill_x = 936 - pill_width
 
-    background = {
-        0: f"""<rect width="1000" height="1000" fill="#f4f7fb"/>
-              <circle cx="180" cy="180" r="220" fill="{accent}" opacity="0.06"/>
-              <circle cx="840" cy="820" r="260" fill="{accent}" opacity="0.05"/>""",
-        1: f"""<rect width="1000" height="1000" fill="#eef3f9"/>
-              <rect x="70" y="70" width="860" height="860" rx="40" fill="#f8fbfe"/>""",
-        2: f"""<rect width="1000" height="1000" fill="#e9eef5"/>
-              <rect y="700" width="1000" height="300" fill="#dfe6ef"/>
-              <rect x="120" y="220" width="760" height="480" rx="24" fill="#f8fbfe"/>
-              <circle cx="820" cy="760" r="60" fill="#c9d8c5" opacity="0.7"/>
-              <rect x="790" y="690" width="60" height="80" rx="14" fill="#b9cbb3"/>
-              <rect x="0" y="0" width="1000" height="1000" fill="url(#room)"/>""",
-    }.get(variant, "")
+    # 细节图把商品整体右移并缩小，给左侧参数引线让出空间
+    transform = 'translate(96,-14) scale(0.86)' if variant == 1 else ""
 
     callouts = ""
     if variant == 1:
@@ -933,24 +1219,27 @@ def render_svg(product_id: int, variant: int = 0) -> str | None:
             """)
         callouts = "".join(lines)
 
+    font = "Helvetica, Arial, sans-serif"
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000"
      width="1000" height="1000" role="img"
      aria-label="{_safe(display_model)} 商品图">
-  <defs>
-    <linearGradient id="room" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f7fafc"/>
-      <stop offset="1" stop-color="#e6edf5"/>
-    </linearGradient>
-  </defs>
-  {background}
+  {_defs(accent, secondary)}
+  {_backdrop(variant, accent)}
   <text x="64" y="84" font-size="30" font-weight="800" letter-spacing="6"
-        fill="#17233a" font-family="Helvetica, Arial, sans-serif">{BRAND_EN}</text>
+        fill="#17233a" font-family="{font}">{BRAND_EN}</text>
   <text x="64" y="118" font-size="18" letter-spacing="4" fill="#6d7b8f"
-        font-family="Helvetica, Arial, sans-serif">{_safe(label)}</text>
-  <g>{_appliance_fragment(category_id, accent)}</g>
+        font-family="{font}">{_safe(label)}</text>
+  <g>
+    <rect x="{pill_x:.0f}" y="60" width="{pill_width}" height="46" rx="23"
+          fill="{accent}" opacity="0.12"/>
+    <text x="{pill_x + pill_width / 2:.0f}" y="92" text-anchor="middle"
+          font-size="24" font-weight="700" fill="{accent}"
+          font-family="{font}">{_safe(spec)}</text>
+  </g>
+  <g transform="{transform}">{_appliance_fragment(category_id, accent, secondary, model, size_hint)}</g>
   {callouts}
   <text x="936" y="902" text-anchor="end" font-size="24" font-weight="700"
-        fill="#17233a" font-family="Helvetica, Arial, sans-serif">{_safe(display_model)}</text>
+        fill="#17233a" font-family="{font}">{_safe(display_model)}</text>
   <text x="936" y="934" text-anchor="end" font-size="17" fill="#6d7b8f"
-        font-family="Helvetica, Arial, sans-serif">{_safe(subtitle[:26])}</text>
+        font-family="{font}">{_safe((subtitle or '')[:26])}</text>
 </svg>"""

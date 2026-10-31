@@ -179,6 +179,130 @@ class TestAddToCartFlow(unittest.TestCase):
         self.assertIn("没有加入", final_payload["text"])
         self.assertFalse(final_payload.get("cart_token"), "取消不该产生购物车令牌")
 
+    def test_pending_action_survives_refresh(self) -> None:
+        """刷新页面后还能查回待确认动作；确认之后必须查不到。
+
+        为什么要有这条：确认按钮是暂停那一轮画出来的，投影表里只存了正文。
+        刷新后前端拿不到 ``pending`` 就只剩一句问话、没有按钮，用户只能手打
+        「确认」——看起来像卡住了。所以 ``GET /sessions/{id}`` 必须能从图状态
+        取回 ``{kind, summary, ask}``，且动作做完后立刻取不到失效的旧按钮。
+        """
+        decide = ScriptedChatModel(responses=[
+            router("guide"),
+            tool_call("prepare_add_to_cart", {"model": self.model, "quantity": 1}, "p1"),
+            final("已经加好了"),
+        ])
+        compose = ScriptedChatModel(responses=[
+            AIMessage(content="已经帮你加入购物车了，可以到购物车页面结算。"),
+        ])
+        runtime = build_runtime(decide, compose)
+        session_id = runtime.create_session(self.user)["session_id"]
+
+        # 没有任何暂停时不该画出按钮
+        self.assertIsNone(runtime.pending_action(session_id, self.user))
+
+        paused = list(runtime.iter_turn(session_id, f"把 {self.model} 加入购物车", self.user))
+        request = payload_of(paused, events.CONFIRM_REQUEST)[0]
+        self.assertEqual(
+            runtime.pending_action(session_id, self.user),
+            {"kind": request["kind"], "summary": request["summary"], "ask": request["ask"]},
+            "刷新后取回的待确认动作与暂停时发出的不一致",
+        )
+        # 别人的会话连存在性都不该暴露
+        self.assertIsNone(runtime.pending_action(session_id, f"guest-{uuid.uuid4().hex[:6]}"))
+
+        # 确认提交后闸门已结束：不能再把旧卡片画回去
+        list(runtime.iter_turn(session_id, "确认", self.user))
+        self.assertIsNone(runtime.pending_action(session_id, self.user),
+                          "提交完成后仍返回待确认动作，刷新会画出失效按钮")
+
+
+class TestSessionApiPending(unittest.TestCase):
+    """GET /sessions/{id} 的 pending 字段：前端刷新恢复的契约。
+
+    这里用假运行时替换 ``_runtime``，只验接口层有没有把这个字段带出去、
+    会话不属于当前身份时是否仍然 404（不泄露存在性）——图状态本身
+    由 ``TestCartConfirm`` 覆盖，不必连数据库。
+    """
+
+    class _FakeRuntime:
+        """只实现接口层用到的两个方法，行为固定，便于断言。"""
+
+        def get_session(self, session_id: str, user_id: str) -> dict | None:
+            """demo-user 能看到 s1；其他身份一律当作不存在。"""
+            if user_id != "demo-user" or session_id != "s1":
+                return None
+            return {"session_id": "s1", "thread_id": "t1", "messages": [], "notice": ""}
+
+        def pending_action(self, session_id: str, user_id: str) -> dict | None:
+            """模拟停在加购闸门上的状态。"""
+            if user_id != "demo-user" or session_id != "s1":
+                return None
+            return {"kind": "add_to_cart", "summary": "加购 55T7E ×1", "ask": "要加入购物车吗？"}
+
+    def test_read_session_exposes_pending(self) -> None:
+        """暂停时返回 pending；他人身份 404。"""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from tclkb.serve import agent_api
+
+        app = FastAPI()
+        app.include_router(agent_api.router)
+        original = agent_api._runtime  # noqa: SLF001 - 只在测试里替换单例
+        agent_api._runtime = lambda: self._FakeRuntime()  # noqa: SLF001
+        try:
+            client = TestClient(app)
+            found = client.get("/api/shop/agent/sessions/s1",
+                               headers={"X-Demo-User": "demo-user"})
+            self.assertEqual(found.status_code, 200)
+            self.assertEqual(found.json()["pending"],
+                             {"kind": "add_to_cart", "summary": "加购 55T7E ×1",
+                              "ask": "要加入购物车吗？"})
+            self.assertTrue(found.json()["greeting"], "响应里要带欢迎语")
+            # demo-guest 是另一个演示身份：别人的会话一律 404
+            other = client.get("/api/shop/agent/sessions/s1",
+                               headers={"X-Demo-User": "demo-guest"})
+            self.assertEqual(other.status_code, 404)
+        finally:
+            agent_api._runtime = original  # noqa: SLF001
+
+
+class TestCheckpointComments(unittest.TestCase):
+    """checkpointer 自动建的四张表必须有表注释，且每一列都有列注释。
+
+    为什么单列一条：这四张表由 ``PostgresSaver.setup()`` 建，**默认没有任何注释**，
+    而它们正是排查「会话为什么续不上 / 状态存哪了」的第一现场。注释写在库里，
+    `\\d+ checkpoints` 就能看懂，不用翻 LangGraph 源码。
+    """
+
+    def test_checkpoint_tables_annotated(self) -> None:
+        """建表后注释齐全；注释语句本身幂等（重复执行不报错）。"""
+        if not db_ready():
+            self.skipTest("数据库不可用")
+        from tclkb.agent.runtime import CHECKPOINT_COMMENTS, RuntimeConfig
+
+        saver = AgentRuntime._build_checkpointer(RuntimeConfig(checkpoint="postgres"))
+        if type(saver).__name__ != "PostgresSaver":
+            self.skipTest("PostgresSaver 不可用，无法验证注释")
+
+        from tclkb.storage import pg
+
+        with pg.connect() as conn, conn.cursor() as cur:
+            for table, _, columns in CHECKPOINT_COMMENTS:
+                cur.execute("SELECT obj_description(%s::regclass, 'pg_class')", (table,))
+                self.assertTrue(cur.fetchone()[0], f"{table} 缺表注释")
+                for column in columns:
+                    cur.execute("""
+                        SELECT col_description(attrelid, attnum)
+                          FROM pg_attribute
+                         WHERE attrelid = %s::regclass AND attname = %s
+                           AND attnum > 0 AND NOT attisdropped
+                    """, (table, column))
+                    row = cur.fetchone()
+                    self.assertIsNotNone(row, f"{table}.{column} 不存在")
+                    self.assertTrue(row[0], f"{table}.{column} 缺列注释")
+
 
 class TestChangeOfMind(unittest.TestCase):
     """停在闸门上时用户改口：旧草稿作废，新问题照常回答。"""

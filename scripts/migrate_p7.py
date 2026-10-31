@@ -31,6 +31,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from psycopg import sql  # noqa: E402
+
 from tclkb.shop.seed import STORE_LOCATIONS  # noqa: E402
 from tclkb.storage import pg  # noqa: E402
 
@@ -38,6 +40,13 @@ from tclkb.storage import pg  # noqa: E402
 LEAD_COLUMNS = {
     "category_id": "text",
     "source_session": "text",
+}
+
+# 补列的同时写列注释（COMMENT ON 幂等）：老库重跑迁移时列早已存在，
+# 注释必须独立于「列是否存在」的判断执行，否则永远补不上。
+LEAD_COMMENTS = {
+    "category_id": "意向品类 id（可空）；P7 起用于按品类分派门店与导购",
+    "source_session": "来源会话 id（可空）；从 Agent 对话留下的线索指回 conv_session",
 }
 
 
@@ -67,6 +76,12 @@ def migrate(dry_run: bool = False) -> dict:
             cur.execute(
                 f"ALTER TABLE shop_lead ADD COLUMN IF NOT EXISTS {column} {column_type}"
             )
+
+        # 补列注释：不判断列是否存在，COMMENT 本身幂等，重跑只覆盖成同一句话。
+        if not dry_run:
+            for column, comment in LEAD_COMMENTS.items():
+                cur.execute(sql.SQL("COMMENT ON COLUMN shop_lead.{} IS {}").format(
+                    sql.Identifier(column), sql.Literal(comment)))
 
         # ---- 2. 工作台查询索引（城市 + 状态） ----
         cur.execute("SELECT 1 FROM pg_indexes WHERE indexname='shop_lead_city_status_idx'")

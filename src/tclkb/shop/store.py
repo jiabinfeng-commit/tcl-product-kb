@@ -102,13 +102,15 @@ def apply_storefront_ddl(verbose: bool = True) -> list[str]:
 # 商品列表/详情共用的 SELECT。字段顺序与 _sku_dict 的解包顺序一一对应：
 #   s.*            SKU 基本信息与价格
 #   p.model*       型号（原样 + 归一化，搜索用）
+#   p.size_hint    尺寸档位（如 "75"），导购匹配缺参数时的兜底依据
 #   c.display_name 品类中文名
 #   inv.quantity   所有仓库实际库存之和；没有库存记录时按 0
 #   inv.reserved   已下单未支付的预留量；可用库存 = quantity - reserved
 #   pc.*           展示内容（虚构品牌标题、评分、销量、卖点），可能为空
 _LIST_SELECT = """
     SELECT s.id, s.product_id, s.sku_code, s.title, s.category_id, c.display_name,
-           p.model, p.model_normalized, s.sale_price, s.list_price, s.currency,
+           p.model, p.model_normalized, p.size_hint,
+           s.sale_price, s.list_price, s.currency,
            s.price_source, s.is_mock, s.image_url,
            COALESCE(inv.quantity, 0), COALESCE(inv.reserved, 0),
            COALESCE(inv.is_mock, TRUE),
@@ -131,7 +133,7 @@ def _sku_dict(row) -> dict:
 
     返回结构：
         sku_id / product_id / sku_code / title / model / display_model
-        model_normalized / category_id / category_name / image_url
+        model_normalized / size_hint / category_id / category_name / image_url
         subtitle / rating / review_count / sales_count / tags / is_featured
         price   {sale, list, currency, source, is_mock}
         stock   {quantity, reserved, available, in_stock, region, is_mock}
@@ -141,7 +143,7 @@ def _sku_dict(row) -> dict:
     region 固定「全国」，因为列表页不做分仓展示。
     """
     (sku_id, product_id, sku_code, title, category_id, category_name,
-     model, normalized, sale_price, list_price, currency, price_source,
+     model, normalized, size_hint, sale_price, list_price, currency, price_source,
      price_is_mock, sku_image, quantity, reserved, stock_is_mock,
      display_model, subtitle, rating, review_count, sales_count, tags,
      main_image, is_featured, sort_weight) = row
@@ -154,6 +156,9 @@ def _sku_dict(row) -> dict:
         "model": model,
         "display_model": display_model or model,
         "model_normalized": normalized,
+        # 知识库里登记的尺寸档位（如 "75"）；新型号常缺 screen_size 参数，
+        # 导购匹配用它做兜底，避免「75 寸」查询把尺寸未知的机型也塞进来。
+        "size_hint": size_hint or "",
         "category_id": category_id,
         "category_name": category_name,
         "subtitle": subtitle or "",

@@ -92,6 +92,15 @@ def main() -> int:
     if args.max_docs:
         files = files[: args.max_docs]
 
+    # 商城扩容下载的新品说明书不在 manuals.jsonl 里（那是 step2c 的产物），
+    # 用 shop_fetch_manuals.py 落的 sidecar 还原真实型号；文件名里的型号可能被 safe_name 改过。
+    sidecar = MANUALS / "_downloaded_meta.json"
+    if sidecar.exists():
+        for name, d in json.loads(sidecar.read_text(encoding="utf-8")).items():
+            meta.setdefault(name, (d.get("model", ""), d.get("category_id", "")))
+            doc_meta.setdefault(name, {"title": d.get("title") or name,
+                                       "source_url": d.get("source_url")})
+
     n_doc = n_prod = n_param = 0
     skipped = Counter()
     per_cat = Counter()

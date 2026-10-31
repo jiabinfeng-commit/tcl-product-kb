@@ -3,7 +3,7 @@
 
 覆盖：
   ① 14 张新表存在，原有知识库表行数不变；
-  ② 56 个产品 → 56 个 SKU，全部 is_mock，价格满足 sale<=list；
+  ② 每个知识库产品 → 一条 SKU，全部 is_mock，价格满足 sale<=list；
   ③ 种子可复现：重算价格/库存与库内一致；dry-run 全 unchanged；
   ④ 只读 API：列表/筛选/分页/详情/404/参数校验；
   ⑤ 详情合并知识库参数与出处；商业表在只读请求后无新增写入。
@@ -45,10 +45,16 @@ class ShopPhase1Checks(unittest.TestCase):
         self.assertEqual({r[0] for r in present}, set(store.SHOP_TABLES))
         self.assertEqual(len(store.SHOP_TABLES), 14)
 
+        # 商品/参数行数随知识库扩容而变化（当前 305 个型号），
+        # 这里只锁「字典表」的固定规模，商品数改为与 SKU 数互校，避免每次扩容都要改断言。
         counts = {t: db_rows(f"SELECT count(*) FROM {t}")[0][0]
                   for t in ("products", "product_parameters", "parameters", "categories")}
-        self.assertEqual(counts, {"products": 56, "product_parameters": 365,
-                                  "parameters": 88, "categories": 6})
+        self.assertEqual(counts["parameters"], 88)
+        self.assertEqual(counts["categories"], 6)
+        self.assertGreater(counts["products"], 0)
+        self.assertGreater(counts["product_parameters"], 0)
+        self.assertEqual(counts["products"],
+                         db_rows("SELECT count(DISTINCT product_id) FROM shop_sku")[0][0])
 
     # ---------- ② 种子形状 ----------
     def test_02_seed_matches_products_and_is_mock(self):
@@ -59,7 +65,8 @@ class ShopPhase1Checks(unittest.TestCase):
               FROM shop_sku s JOIN products p ON p.id = s.product_id
              ORDER BY s.product_id
         """)
-        self.assertEqual(len(rows), 56)
+        # 每个知识库商品都应有一条 SKU；数量直接与 products 表比对。
+        self.assertEqual(len(rows), db_rows("SELECT count(*) FROM products")[0][0])
         for (pid, cat, product_cat, code, title, listing, sale, source, is_mock,
              model, size_hint) in rows:
             self.assertEqual(cat, product_cat)
@@ -78,7 +85,7 @@ class ShopPhase1Checks(unittest.TestCase):
             SELECT s.sku_code, i.quantity, i.is_mock
               FROM shop_inventory i JOIN shop_sku s ON s.id = i.sku_id
         """)
-        self.assertEqual(len(inventory), 56)
+        self.assertEqual(len(inventory), len(rows))
         for code, qty, is_mock in inventory:
             self.assertEqual(qty, seed.mock_quantity(code), f"库存不可复现：{code}")
             self.assertTrue(is_mock)
@@ -104,10 +111,13 @@ class ShopPhase1Checks(unittest.TestCase):
     def test_03_seed_is_idempotent(self):
         report = seed.seed(dry_run=True).to_dict()
         self.assertTrue(report["dry_run"])
+        # 「unchanged」应等于库内现有行数：种子必须完全可复现，不允许出现更新。
+        sku_total = db_rows("SELECT count(*) FROM shop_sku")[0][0]
+        inv_total = db_rows("SELECT count(*) FROM shop_inventory")[0][0]
         self.assertEqual(report["skus"],
-                         {"inserted": 0, "updated": 0, "unchanged": 56, "protected": 0})
+                         {"inserted": 0, "updated": 0, "unchanged": sku_total, "protected": 0})
         self.assertEqual(report["inventory"],
-                         {"inserted": 0, "updated": 0, "unchanged": 56, "protected": 0})
+                         {"inserted": 0, "updated": 0, "unchanged": inv_total, "protected": 0})
         self.assertEqual(report["promotions"],
                          {"inserted": 0, "updated": 0, "unchanged": 18, "protected": 0})
         self.assertEqual(report["stores"],
@@ -131,7 +141,8 @@ class ShopPhase1Checks(unittest.TestCase):
         response = client.get("/api/shop/products", params={"limit": 10, "offset": 0})
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        self.assertEqual(body["total"], 56)
+        self.assertEqual(body["total"],
+                         db_rows("SELECT count(*) FROM shop_sku WHERE status='on_sale'")[0][0])
         self.assertEqual(len(body["products"]), 10)
         self.assertIn("演示数据", body["notice"])
         for item in body["products"]:
@@ -148,7 +159,8 @@ class ShopPhase1Checks(unittest.TestCase):
     def test_05_filters_match_database(self):
         client = self._client
         tv = client.get("/api/shop/products", params={"category": "tv", "limit": 60}).json()
-        self.assertEqual(tv["total"], 14)
+        self.assertEqual(tv["total"], db_rows(
+            "SELECT count(*) FROM shop_sku WHERE category_id='tv' AND status='on_sale'")[0][0])
         self.assertTrue(all(p["category_id"] == "tv" for p in tv["products"]))
 
         ranged = client.get("/api/shop/products",
@@ -224,12 +236,18 @@ class ShopPhase1Checks(unittest.TestCase):
     def test_08_categories_and_stats(self):
         client = self._client
         cats = client.get("/api/shop/categories").json()
-        self.assertEqual([c["id"] for c in cats["categories"]],
-                         ["air_conditioner", "monitor", "refrigerator", "tv", "washer"])
-        self.assertEqual(sum(c["product_count"] for c in cats["categories"]), 56)
+        # 品类列表以库内在售 SKU 的实际品类为准（随知识库扩容增长），
+        # 不再写死 5 个；顺序保持后端返回的稳定排序。
+        expected_ids = sorted({r[0] for r in db_rows(
+            "SELECT DISTINCT category_id FROM shop_sku WHERE status='on_sale'")})
+        self.assertEqual([c["id"] for c in cats["categories"]], expected_ids)
+        sku_total = db_rows("SELECT count(*) FROM shop_sku")[0][0]
+        on_sale = db_rows("SELECT count(*) FROM shop_sku WHERE status='on_sale'")[0][0]
+        mock_skus = db_rows("SELECT count(*) FROM shop_sku WHERE is_mock")[0][0]
+        self.assertEqual(sum(c["product_count"] for c in cats["categories"]), on_sale)
         stats = client.get("/api/shop/stats").json()
         self.assertEqual((stats["skus"], stats["on_sale_skus"], stats["mock_skus"]),
-                         (56, 56, 56))
+                         (sku_total, on_sale, mock_skus))
         self.assertEqual((stats["promotions"], stats["stores"]), (18, 20))
 
 

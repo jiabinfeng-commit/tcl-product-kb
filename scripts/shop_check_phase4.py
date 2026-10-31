@@ -258,7 +258,10 @@ class ShopPhase4Checks(unittest.TestCase):
         scened = guide.guide("宝宝用的洗衣机", limit=3)
         self.assertIsNone(plain["constraints"]["scenario"])
         self.assertEqual(plain["matched_total"], scened["matched_total"])
-        self.assertEqual(plain["matched_total"], 7)
+        # 洗衣机总量随目录扩容变化，与库内在售 SKU 数比对，不再写死 7。
+        self.assertEqual(plain["matched_total"], db_one(
+            "SELECT count(*) FROM shop_sku WHERE category_id='washer' "
+            "AND status='on_sale'")[0])
 
     # ---------- ⑤ 否定 ----------
     def test_10_negation_energy_level_reduces_candidates(self):
@@ -343,7 +346,12 @@ class ShopPhase4Checks(unittest.TestCase):
         self.assertIn("smart_lock", toolkit.category_ids())
         result = toolkit.run_tool("search_products", {"category_id": "smart_lock"})
         self.assertGreaterEqual(result["total_in_category"], 0)
-        self.assertEqual(result["candidates"], [])
+        # P4 时智能门锁还没有在售 SKU，只能断言空列表；目录扩容后已有门锁在售，
+        # 因此改为「有在售就必须返回同品类候选」，不再锁死空结果。
+        self.assertTrue(all(c["category_id"] == "smart_lock"
+                            for c in result["candidates"]))
+        if result["total_in_category"]:
+            self.assertGreater(len(result["candidates"]), 0)
         # 配置外的品类仍在 Pydantic 层被拒绝。
         from pydantic import ValidationError
         with self.assertRaises(ValidationError):

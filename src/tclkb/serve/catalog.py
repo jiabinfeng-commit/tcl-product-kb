@@ -184,6 +184,36 @@ def catalog(index, category: str = "", q: str = "", limit: int = 12, offset: int
             "total": total, "stats": stats}
 
 
+def products_by_ids(product_ids: list[int]) -> dict[int, dict]:
+    """批量读取多个商品的知识库信息（型号 + 参数 + 出处）。
+
+    为什么需要批量版：导购一次要核对几十个候选，逐个调用 ``product()`` 会
+    每个商品都重扫一遍 documents 全表（扩容到 300+ 商品后单次推荐要 3 秒），
+    这里只加载一次文档库、一次参数查询。
+
+    参数：
+        product_ids  商品 id 列表；重复 id 会自动去重，空列表返回空字典
+    返回：
+        {product_id: product_dict}；不存在的 id 不会出现在结果里
+    """
+    ids = list(dict.fromkeys(product_ids))
+    if not ids:
+        return {}
+    with pg.connect() as conn:
+        library = _library(None, conn)
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT p.id,p.model,p.model_normalized,p.category_id,c.display_name,count(pp.id)
+                FROM products p JOIN categories c ON c.id=p.category_id
+                LEFT JOIN product_parameters pp ON pp.product_id=p.id
+                WHERE p.id=ANY(%s)
+                GROUP BY p.id,c.display_name
+            """, (ids,))
+            rows = cur.fetchall()
+        params = _parameters(conn, [r[0] for r in rows], library)
+    return {r[0]: _product_dict(r, params[r[0]]) for r in rows}
+
+
 def product(index, product_id: int) -> dict | None:
     with pg.connect() as conn:
         with conn.cursor() as cur:

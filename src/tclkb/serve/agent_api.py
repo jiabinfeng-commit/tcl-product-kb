@@ -62,13 +62,18 @@ def read_agent_session(session_id: str,
                        user_id: str = Depends(current_user_id)) -> dict:
     """读取会话投影（消息 + 依据）；不属于当前身份一律 404，不泄露存在性。
 
-    一并返回欢迎语：刷新页面后如果后端还没有任何消息（刚建的会话），
-    前端用它补第一条气泡，否则对话区会是一片空白。
+    一并返回两个「刷新后才需要」的东西：
+        greeting  欢迎语：刚建的会话后端还没有消息，前端用它补第一条气泡，
+                  否则对话区会是一片空白；
+        pending   待确认动作：图停在确认闸门时返回 ``{kind, summary, ask}``，
+                  前端据此把「确认 / 取消」按钮重新画出来。没有就返回 null。
+                  没有这个字段时，用户刷新后只能靠手打「确认」，看起来像卡住。
     """
-    found = _runtime().get_session(session_id, user_id)
+    runtime = _runtime()
+    found = runtime.get_session(session_id, user_id)
     if found is None:
         raise HTTPException(404, "未找到这个会话")
-    return {**found, "greeting": GREETING}
+    return {**found, "greeting": GREETING, "pending": runtime.pending_action(session_id, user_id)}
 
 
 @router.post("/sessions/{session_id}/messages")

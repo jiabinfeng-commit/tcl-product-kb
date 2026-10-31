@@ -21,6 +21,21 @@ fi
 
 export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 
+# Milvus Lite 独占 db 文件：服务在跑时自检打不开同一份库（报 Open local milvus failed）。
+# 向量是只读的（构建完才发布，之后不再改写），所以整目录热拷贝一份快照给自检用，
+# 既不影响在跑的服务，也不用停服务。拷贝失败就退回直连真实库。
+MV_DB="$ROOT/data/index/milvus.db"
+if [ -d "$MV_DB" ] && [ -z "${TCLKB_MILVUS_URI:-}" ]; then
+  MV_SNAP="${TMPDIR:-/tmp}/tclkb-milvus-snapshot-$$.db"
+  rm -rf "$MV_SNAP"
+  if cp -R "$MV_DB" "$MV_SNAP" 2>/dev/null; then
+    export TCLKB_VECTOR_BACKEND="milvus"
+    export TCLKB_MILVUS_URI="$MV_SNAP"
+    trap 'rm -rf "$MV_SNAP"' EXIT
+    echo "向量库快照：${MV_SNAP}（避免与在跑的服务争用 milvus.db）"
+  fi
+fi
+
 # 失败计数：0 表示全部通过。
 FAILED=0
 # 通过的环节数，用于最后汇总。
@@ -45,6 +60,8 @@ run() {
 }
 
 run "P1 商业数据底座" "$PYTHON" scripts/shop_check_phase1.py
+# 表/列注释必须齐备：每张表有表注释、每一列有列注释（含 checkpointer 自建表）
+run "数据库表与列注释" "$PYTHON" scripts/migrate_comments.py --check
 run "P3 导购 Agent" "$PYTHON" scripts/shop_check_phase3.py
 run "P3-C 多轮澄清" "$PYTHON" scripts/shop_check_phase3c.py
 run "P3-C+ 会话收口" "$PYTHON" scripts/shop_check_phase3cplus.py

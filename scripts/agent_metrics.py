@@ -20,9 +20,14 @@
     「用户真正看到的那句话」是否可溯源，而不是「模型第一版写得怎么样」。
 
 跑法：
-    PYTHONPATH=src python3 scripts/agent_metrics.py            # 人读版
+    PYTHONPATH=src python3 scripts/agent_metrics.py            # 离线（check_all 用）
+    PYTHONPATH=src python3 scripts/agent_metrics.py --live     # 真实模型（`# 需联网+key`）
     PYTHONPATH=src python3 scripts/agent_metrics.py --json     # 机读版（报告用）
 退出码：0 表示任务成功率 100% 且无依据陈述率为 0，否则 1。
+
+⚠️ 两种模式的数字不能混着引用：
+    离线（默认）证明「图、工具、校验、预算」这些确定性部分是好的；
+    `--live` 证明「模型自己选得对不对」，它才代表用户体验，但会有波动。
 """
 
 from __future__ import annotations
@@ -87,27 +92,33 @@ def check_turn(result: dict) -> list[str]:
     return reasons
 
 
-def unsupported_answers(result: dict) -> int:
-    """本轮「最终正文」里无法溯源的条数（0 或 1）。
+def unsupported_answers(result: dict) -> tuple[int, str]:
+    """本轮「最终正文」里无法溯源的条数（0 或 1）与原因。
 
     以下两种正文不参与统计，因为它们不是表达模型的自由发挥：
         · 红线转人工（compose="handoff"）：固定话术；
         · ask_user / escalate_to_human 的答复：工具直接给出的模板句，
           图中走 direct → END，本来就不经过 verify（问句里没有证据可引用）。
     把这两类算进来只会让「无依据陈述率」虚高，掩盖真正要看的东西。
+
+    返回原因的用处：真实模型评测里必须能一眼看出「哪句话、哪个数字」没过，
+    否则 16% 这个数字没法改。
     """
     final = (payload_of(result["events"], events.ANSWER_FINAL) or [{}])[-1]
     text = str(final.get("text") or "")
     if not text:
-        return 0
+        return 0, ""
     if final.get("compose") == "handoff":
-        return 0
+        return 0, ""
     if set(executed_tools(result["events"])) & TEMPLATE_TOOLS:
-        return 0
+        return 0, ""
+    # 用「本轮结束时的完整证据域」而不是本轮增量：恢复的一轮（确认/取消）
+    # 状态是延续的，上一轮查到的设备/商品仍在证据范围内，拿增量去校验会把
+    # 合法引用误判成编造（真实踩过：恢复轮的无依据陈述全部是误报）。
     # 统一按 guide 域复核：这里只关心「型号 / 数字 / 页码能否溯源」，
     # 售后域多出来的那条「危险动作词」规则由管线自己的 verify 负责。
-    ok, _reason = verify_answer(text, result["observations"])
-    return 0 if ok else 1
+    ok, reason = verify_answer(text, result.get("observations_all") or result["observations"])
+    return (0, "") if ok else (1, f"{reason}｜正文：{text[:90]}")
 
 
 def percentile(values: list[float], ratio: float) -> float:
@@ -149,7 +160,7 @@ def analyze(verbose: bool = True) -> dict:
                     matched_turns += 1
             if executed_tools(turn_result["events"]):
                 turns_with_tools += 1
-            unsupported += unsupported_answers(turn_result)
+            unsupported += unsupported_answers(turn_result)[0]
             end = (payload_of(turn_result["events"], events.TURN_END) or [{"steps": 0, "latency_ms": 0}])[-1]
             steps.append(int(end.get("steps") or 0))
             latencies.append(float(turn_result["latency_ms"] or 0))
@@ -181,19 +192,173 @@ def analyze(verbose: bool = True) -> dict:
     return metrics
 
 
+def expectations_of(turn: dict) -> tuple[str | None, set[str]]:
+    """从剧本里读出「期望域」与「期望工具集合」。
+
+    真实模型评测不能要求它和剧本一字不差——同一个问题可以有多种正确解法
+    （先列设备再查保修，或直接按型号查保修）。所以：
+        · 域：必须对上（进错域意味着挂错了工具组）；
+        · 工具：实际调用必须是期望集合的**超集**（多做一次只读查询不算错，
+          少做就说明这条回答没有依据）。
+    """
+    domain: str | None = None
+    tools: set[str] = set()
+    for message in turn["decide"]:
+        calls = getattr(message, "tool_calls", None) or []
+        if calls:
+            tools.update(str(call.get("name") or "") for call in calls)
+            continue
+        try:
+            payload = json.loads(str(message.content or ""))
+        except Exception:  # noqa: BLE001 - 不是 JSON 的剧本内容直接忽略
+            continue
+        if isinstance(payload, dict) and payload.get("domain"):
+            domain = str(payload["domain"])
+    return domain, tools
+
+
+def analyze_live(verbose: bool = True) -> dict:
+    """用**真实模型**跑同一批剧本，算「模型行不行」的那几个数。
+
+    与 `analyze()` 的区别（口径必须说清楚）：
+        · 不注入剧本模型，走 `get_runtime()` 的真实决策/表达模型；
+        · 工具序列用「超集」判定，不要求与剧本一字不差；
+        · 关键词命中、降级都只报告不判失败（真实模型的措辞本来就不同）；
+        · 延迟是**真实端到端**，可以直接和 8s 目标比。
+
+    副作用：会在库里创建会话，加购/报修剧本会真的往演示购物车和工单表写数据
+    （这正是要验的路径），跑完不需要清理，演示环境本来就是这么用的。
+    """
+    from tclkb.agent.runtime import get_runtime
+
+    runtime = get_runtime()
+    rows: list[dict] = []
+    # 只留下没过的轮次（正文 + 本轮完整观测），落到 /tmp 供事后诊断。
+    # 为什么需要它：正文里哪句话没过校验只有观测能回答，而重跑一次真实模型
+    # 要三分钟、还有随机性；把失败现场存下来，改提示词/校验时可以直接回看。
+    failures: list[dict] = []
+    total_turns = 0
+    domains_checked = domains_ok = 0
+    tools_checked = tools_ok = 0
+    keywords_checked = keywords_hit = 0
+    pause_checked = pause_ok = 0
+    unsupported = 0
+    degraded_turns = 0
+    succeeded = 0
+    steps: list[int] = []
+    latencies: list[float] = []
+
+    for scenario in SCENARIOS:
+        result = run_scenario(scenario, runtime=runtime)
+        scenario_ok = True
+        for turn_result in result["turns"]:
+            total_turns += 1
+            item = turn_result["turn"]
+            items = turn_result["events"]
+            final = (payload_of(items, events.ANSWER_FINAL) or [{}])[-1]
+            text = str(final.get("text") or "")
+            reasons: list[str] = []
+            expected_domain, expected_tools = expectations_of(item)
+
+            if expected_domain:
+                domains_checked += 1
+                if turn_result["domain"] == expected_domain:
+                    domains_ok += 1
+                else:
+                    reasons.append(f"域判定 {turn_result['domain']} != 期望 {expected_domain}")
+
+            if expected_tools:
+                tools_checked += 1
+                actual = set(executed_tools(items))
+                if expected_tools <= actual:
+                    tools_ok += 1
+                elif verbose:
+                    # 只提示不判失败：get_devices 本身已带保修截止日，
+                    # 模型不调 check_warranty 也能给出有依据的答案。
+                    print(f"  ⚠ {scenario['id']} / {item['user']} 少调工具 "
+                          f"{sorted(expected_tools - actual)}")
+
+            if item["decide"] or item["pauses"]:
+                pause_checked += 1
+                if bool(payload_of(items, events.CONFIRM_REQUEST)) == bool(item["pauses"]):
+                    pause_ok += 1
+                else:
+                    reasons.append("确认闸门状态与期望不符")
+
+            if not text.strip():
+                reasons.append("正文为空")
+            for keyword in item["answer_has"]:
+                keywords_checked += 1
+                if keyword in text:
+                    keywords_hit += 1
+
+            bad, why = unsupported_answers(turn_result)
+            unsupported += bad
+            if bad:
+                if verbose:
+                    print(f"  ⚠ {scenario['id']} / {item['user']} 正文无法溯源：{why}")
+                # 观测里可能带 token 之类的敏感字段？没有——工具信封只放展示数据。
+                failures.append({"scenario": scenario["id"], "user": item["user"],
+                                 "why": why, "text": text,
+                                 # 存完整证据域：诊断时要看到校验真正用的那一份
+                                 "observations": turn_result.get("observations_all")
+                                 or turn_result["observations"]})
+            if final.get("degraded"):
+                degraded_turns += 1
+            end = (payload_of(items, events.TURN_END) or [{"steps": 0}])[-1]
+            steps.append(int(end.get("steps") or 0))
+            latencies.append(float(turn_result["latency_ms"] or 0))
+
+            if reasons:
+                scenario_ok = False
+                if verbose:
+                    for reason in reasons:
+                        print(f"  ✘ {scenario['id']} / {item['user']}：{reason}")
+        succeeded += 1 if scenario_ok else 0
+        rows.append({"id": scenario["id"], "ok": scenario_ok})
+
+    metrics = {
+        "剧本数": len(SCENARIOS),
+        "任务成功率": round(succeeded / max(len(SCENARIOS), 1), 4),
+        "域判定准确率": round(domains_ok / max(domains_checked, 1), 4),
+        "工具覆盖准确率": round(tools_ok / max(tools_checked, 1), 4),
+        "关键词命中率": round(keywords_hit / max(keywords_checked, 1), 4),
+        "闸门判定准确率": round(pause_ok / max(pause_checked, 1), 4),
+        "无依据陈述率": round(unsupported / max(total_turns, 1), 4),
+        "平均步数": round(sum(steps) / max(len(steps), 1), 2),
+        "降级率": round(degraded_turns / max(total_turns, 1), 4),
+        "P95延迟ms": round(percentile(latencies, 0.95)),
+        "平均延迟ms": round(sum(latencies) / max(len(latencies), 1)),
+        "轮次数": total_turns,
+        "剧本": rows,
+    }
+    if failures:
+        dump = Path("/tmp/p10_live_failures.json")
+        dump.write_text(json.dumps(failures, ensure_ascii=False, default=str, indent=2),
+                        encoding="utf-8")
+        if verbose:
+            print(f"\n失败现场已保存：{dump}")
+    if verbose:
+        print("\n剧本明细：")
+        for row in rows:
+            print(f"  {'✔' if row['ok'] else '✘'} {row['id']}")
+    return metrics
+
+
 def main(argv: list[str]) -> int:
-    """入口：--json 输出机器可读结果，否则打印人读版指标表。"""
-    metrics = analyze(verbose="--json" not in argv)
+    """入口：默认离线；--live 走真实模型；--json 输出机器可读结果。"""
+    live = "--live" in argv
+    metrics = analyze_live(verbose="--json" not in argv) if live else analyze(verbose="--json" not in argv)
     if "--json" in argv:
         print(json.dumps(metrics, ensure_ascii=False, indent=2))
     else:
-        print("\n指标：")
+        print(f"\n指标（{'真实模型' if live else '离线剧本'}）：")
         for key, value in metrics.items():
             if key == "剧本":
                 continue
-            print(f"  {key:<10} {value}")
+            print(f"  {key:<12} {value}")
 
-    # 门禁：成功率和无依据陈述率是硬指标，其余只报告不拦截。
+    # 门禁：离线是严格门禁；真实模型只看成功率与无依据陈述率，其余是观测量。
     ok = metrics["任务成功率"] == 1.0 and metrics["无依据陈述率"] == 0.0
     print("\n✔ 指标达标" if ok else "\n✘ 指标未达标")
     return 0 if ok else 1

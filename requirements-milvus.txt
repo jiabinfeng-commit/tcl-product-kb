@@ -1,0 +1,6 @@
+# 可选：Milvus Lite 向量后端（TCLKB_VECTOR_BACKEND=milvus）
+# 默认仍走 vectors.npy，不装这两个包也能正常检索。
+# 安装：/Users/fengjiabin/.workbuddy/binaries/python/envs/tclkb/bin/python3 -m pip install -r requirements-milvus.txt
+# 版本必须成对：milvus-lite 3.2.x 配 pymilvus 3.0.x，单独升级其中一个会在打开本地库时报协议不兼容。
+milvus-lite==3.2.2
+pymilvus==3.0.2

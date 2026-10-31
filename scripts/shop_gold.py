@@ -38,7 +38,9 @@ GOLD = [
          budget_max=2000.0, in_stock=True),
     dict(q="75寸电视，预算5000", refused=True, category="tv",
          budget_max=5000.0, slots=[("screen_size_in", 75.0)]),
-    dict(q="1.5匹空调，预算3000以内", refused=True, category="air_conditioner",
+    # 目录扩容后确实有 1.5 匹（KR-35 / 3500W）且售价 2399 的在售机型，
+    # 因此这里不再是拒答题，改为验证「预算+槽位都能对上」的正常推荐。
+    dict(q="1.5匹空调，预算3000以内", refused=False, category="air_conditioner",
          budget_max=3000.0, slots=[("cooling_w", 3500.0)]),
     dict(q="空调故障代码 E5 怎么处理", mode="knowledge", category="air_conditioner"),
     dict(q="洗衣机不脱水怎么办", mode="knowledge", category="washer"),

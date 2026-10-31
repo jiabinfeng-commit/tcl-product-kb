@@ -412,11 +412,8 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
             state["verify_note"] = f"fallback 失败：{type(exc).__name__}"
         return {"answer": text, "degraded": True, "direct_answer": True}
 
-    def handoff_node(state: AgentState) -> dict:
-        """转人工：固定话术 + 已收集到的上下文摘要（M2 由 escalate_to_human 复用）。"""
-        return {"answer": ("这个操作涉及拆机、电路或燃气，属于必须由专业师傅上门的范围，"
-                           "我不能指导你自己动手。已经为你记录问题，转人工客服继续处理。"),
-                "direct_answer": True}
+    # 转人工没有独立节点：红线在图外的 runtime._guard 拦下（连 router 都不跑），
+    # 用户主动要求人工走 escalate_to_human 工具 → direct 节点收尾。
 
     # ---------------- 条件边 ----------------
 
@@ -457,7 +454,6 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
     builder.add_node("compose", compose_node)
     builder.add_node("verify", verify_node)
     builder.add_node("fallback", fallback_node)
-    builder.add_node("handoff", handoff_node)
     builder.add_node("confirm", confirm_node)
     builder.add_node("commit", commit_node)
 
@@ -498,7 +494,6 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
                                   {"compose": "compose", "fallback": "fallback", END: END})
     builder.add_edge("direct", END)
     builder.add_edge("fallback", END)
-    builder.add_edge("handoff", END)
 
     # recursion_limit 由运行时在 invoke 配置里传（见 runtime），
     # 不挂在编译产物上：那样做依赖未公开属性，升级小版本就可能失效。

@@ -105,10 +105,13 @@ def create_app() -> FastAPI:
             # 演示设备依赖档案 id，必须在档案之后写入。
             crm.ensure_devices()
             # P9 账户层：让演示身份同时能登录商城（表未迁移时只告警）。
-            from ..shop import accounts
+            from ..shop import accounts, demo_orders
             accounts.ensure_demo_users()
+            # 演示订单：按设备档案补历史订单，否则助手的「我的订单」对演示身份
+            # 永远答「查不到」。必须放在账户之后——它要读账户的默认收货地址。
+            demo_orders.ensure_orders()
         except Exception as e:  # noqa: BLE001
-            print(f"[warn] 演示身份/设备写入失败：{e}")
+            print(f"[warn] 演示身份/设备/订单写入失败：{e}")
         from .pipeline import get_pipeline
         try:
             get_pipeline()

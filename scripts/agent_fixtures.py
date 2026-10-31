@@ -110,18 +110,25 @@ def payload_of(items: list, event_name: str) -> list[dict]:
     return [payload for name, payload in items if name == event_name]
 
 
-def observations_of(runtime, config: dict) -> list[dict]:
-    """读 checkpointer 里当前累积的观测（= 本轮的证据域）。
+def state_values_of(runtime, config: dict) -> dict:
+    """读 checkpointer 里当前线程的状态值。
 
-    没有 checkpointer 或线程还没建时返回空列表：观测只增不改，
-    读不到就当 0 条，下一轮最多多发一条 tool.result，不会丢证据。
+    没有 checkpointer 或线程还没建时返回空字典：读不到状态不应该让脚本崩，
+    调用方按「没有观测 / 没有域」处理即可。
     """
     try:
         snapshot = runtime.graph.get_state(config)
     except Exception:  # noqa: BLE001 - 测试替身没有 checkpointer 的情况
-        return []
-    values = getattr(snapshot, "values", None) or {}
-    return list(values.get("observations") or [])
+        return {}
+    return dict(getattr(snapshot, "values", None) or {})
+
+
+def observations_of(runtime, config: dict) -> list[dict]:
+    """读 checkpointer 里当前累积的观测（= 本轮的证据域）。
+
+    读不到就当 0 条，下一轮最多多发一条 tool.result，不会丢证据。
+    """
+    return list(state_values_of(runtime, config).get("observations") or [])
 
 
 def run_scenario(scenario: dict, runtime=None, *, decide=None, compose=None) -> dict:
@@ -148,14 +155,35 @@ def run_scenario(scenario: dict, runtime=None, *, decide=None, compose=None) -> 
 
     turns = []
     for item in scenario["turns"]:
-        # 本轮开始前的观测条数：这一轮的增量就是新证据，回放要按轮比对。
-        before = len(observations_of(runtime, config))
+        # 本轮开始前已经存在的观测。用它算「本轮增量」：
+        #   · 新的一轮：initial_state 把 observations 重置成 []，本轮全量里
+        #     没有旧观测，公共前缀为 0；
+        #   · 恢复的一轮（确认/取消）：Command(resume) 保留状态，本轮全量
+        #     以旧观测开头，公共前缀 = 旧观测条数；
+        #   · 改口的那一轮：运行时先静默取消再跑新问题，状态同样被重置，
+        #     用「是否暂停」来猜会猜错，所以只比数据本身。
+        # 按条数切片（observations[before:]）在重置场景下会把本轮证据切没，
+        # 真实模型评测里曾经因此把合法引用误判成编造。
+        before_obs = observations_of(runtime, config)
         decide_before, compose_before = decide.calls, compose.calls
         events = list(runtime.iter_turn(session_id, item["user"], scenario["user"]))
+        values = state_values_of(runtime, config)
+        full = list(values.get("observations") or [])
+        prefix = 0
+        while (prefix < len(before_obs) and prefix < len(full)
+               and before_obs[prefix] == full[prefix]):
+            prefix += 1
+        increment = full[prefix:]
         turns.append({
             "turn": item,
             "events": events,
-            "observations": observations_of(runtime, config)[before:],
+            # 本轮新增的证据：回放按轮比对工具输出，用这一份。
+            "observations": increment,
+            # 本轮结束时「完整证据域」：校验正文可溯源性必须用它。
+            # 恢复的一轮里，上一轮的工具输出仍属于本会话的证据，漏掉会误判成编造。
+            "observations_all": full,
+            # 本轮 router 判定的域：真实模型评测用它对「该进哪个域」打分。
+            "domain": values.get("domain") or "",
             "decide_calls": decide.calls - decide_before,
             "compose_calls": compose.calls - compose_before,
             "latency_ms": (payload_of(events, agent_events.TURN_END)

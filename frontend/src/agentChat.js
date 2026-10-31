@@ -116,6 +116,13 @@ export function useAgentChat() {
         tools: [],
         degraded: Boolean(item.payload?.degraded),
       }))
+      // 刷新前如果停在确认闸门，后端会把待确认动作一起返回：
+      // 挂到最后一条助手气泡上，用户不用手打「确认」也能继续。
+      // 只挂最后一条：图里同一时刻只会停在一个闸门上，挂错位置会让人点到失效草稿。
+      if (session.pending) {
+        const lastAssistant = [...messages.value].reverse().find((item) => item.role === 'assistant')
+        if (lastAssistant) lastAssistant.confirm = session.pending
+      }
     } catch {
       // 会话过期或不属于当前身份：清掉本地记录，下一次发送时新建
       sessionStorage.removeItem(SESSION_KEY)

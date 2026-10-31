@@ -12,6 +12,8 @@ PyMuPDF==1.28.2
 -r requirements-retrieval.txt
 
 # Scanned-PDF OCR is optional: additionally install requirements-ocr.txt.
-# Cloud generation/extraction: glm-5. Cloud embeddings: qwen3.7-text-embedding-flash.
-# No local language/embedding model, torch, transformers, Milvus or pgvector required.
+# Milvus Lite vector backend is optional: additionally install requirements-milvus.txt.
+# Cloud generation/extraction: deepseek-flash. Embeddings: local bge-m3 via Ollama
+# (both configured in config/settings.yaml, not hard-coded in code).
+# No torch, transformers or pgvector required.
 # DOCX uses the standard-library ZIP/XML parser; no python-docx/openpyxl dependency.

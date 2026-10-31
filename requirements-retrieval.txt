@@ -1,4 +1,4 @@
-# Cloud-vector storage/ranking uses NumPy. HTTPS and SQLite use the standard library.
+# Vector ranking uses NumPy; storage is vectors.npy by default or Milvus Lite (optional,
+# see requirements-milvus.txt). HTTPS and SQLite use the standard library.
 # Retained as a separate compatible entry point; the main requirements.txt includes it.
 numpy==2.5.4
-# No local model weights, torch, transformers, pymilvus, pgvector or jieba.

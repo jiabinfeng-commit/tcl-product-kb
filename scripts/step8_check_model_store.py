@@ -181,15 +181,22 @@ class ModelStoreTests(unittest.TestCase):
         paused = self.store.wait()
         self.assertEqual(paused['selected']['status'], 'paused')
         self.assertEqual(paused['selected']['coverage'], {'embedded': 1, 'total': 4})
-        self.assertIsNone(paused['active_profile_id'])
-        self.assertIsNone(self.store.get_index().vectors, '未完成的索引不能对外当向量检索用')
+        # 当前语义：构建中途也会发布「部分代」，好处是暂停/中断后已算的片段立刻可用于语义检索，
+        # 未覆盖的片段仍走关键词兜底，并在 stats 里挂 warning 提示覆盖率。
+        self.assertEqual(paused['active_profile_id'], self.store._selected_id())
+        partial = self.store.get_index()
+        self.assertIsNotNone(partial.vectors, '部分代应可用于语义检索')
+        self.assertEqual(partial.vectors.shape[0], 1)
+        self.assertIn('部分资料', partial.stats()['retrieval_warning'])
         self.assertIn('已手动暂停', paused['selected']['error'])
         calls = self.factory.calls()
         restarted = self.make_store()
         self.addCleanup(restarted.stop)
         self.assertEqual(self.factory.calls(), calls, '重启本身不应触发任何新的嵌入调用')
         self.assertEqual(restarted.state()['selected']['status'], 'paused')
-        self.assertIsNone(restarted.get_index().vectors)
+        resumed_partial = restarted.get_index()
+        self.assertIsNotNone(resumed_partial.vectors, '重启应能接着用暂停前落地的部分代')
+        self.assertEqual(resumed_partial.vectors.shape[0], 1)
         restarted.resume()
         ready = restarted.wait()
         self.assertEqual(ready['selected']['status'], 'ready')
@@ -230,7 +237,15 @@ class ModelStoreTests(unittest.TestCase):
         self.store.select(self.old)
         row = self.store._profile(self.old)
         generation = self.store.root / row['generation']
-        (generation / 'vectors.npy').write_bytes(b'corrupt')
+        # 损坏点要跟着存储后端走：npy 后端读的是代际目录里的 vectors.npy，
+        # milvus 后端读的是 collection（npy 文件根本不参与读取），
+        # 只改 vectors.npy 在 milvus 模式下等于没损坏，测不到降级路径。
+        if self.store.vector_backend == 'milvus':
+            from tclkb.retrieve import milvus_index
+            meta = json.loads((generation / 'meta.json').read_text())
+            milvus_index.drop_collection(self.store.milvus_uri, meta['collection'])
+        else:
+            (generation / 'vectors.npy').write_bytes(b'corrupt')
         with sqlite3.connect(self.store.cache_path) as db:
             db.execute('DELETE FROM embeddings')
         db.close()
@@ -353,36 +368,11 @@ class ModelStoreTests(unittest.TestCase):
         self.assertIsNone(store.get_index().vectors)
         self.assertEqual(self.factory.calls(), 0)
 
-    def test_real_budget_ledger_contract_with_mocked_cloud_keeps_partial_and_resumes(self):
-        from tclkb.retrieve.embedding import CloudEmbedding
-        store = ModelStore(self.data, embedding_factory=CloudEmbedding, config=self.cfg)
-        self.addCleanup(store.stop)
-        store.update_budget(self.flash, 1000)
-        calls = []
-
-        def response(request, **kwargs):
-            payload = json.loads(request.data)
-            calls.append(payload)
-            return io.BytesIO(json.dumps({'data': [
-                {'index': i, 'embedding': [1., 0., 0.]} for i, _ in enumerate(payload['input'])],
-                'usage': {'total_tokens': 1000}}).encode())
-
-        with mock.patch('tclkb.storage.pg.load_env'), mock.patch.dict('os.environ', {'MOCK_API_KEY': 'offline-test-only'}), \
-                mock.patch('urllib.request.OpenerDirector.open', side_effect=response):
-            store.prepare(); paused = store.wait()
-            self.assertEqual(len(calls), 1)
-            self.assertEqual(paused['status'], 'paused')
-            self.assertEqual(paused['coverage']['embedded'], 1)
-            self.assertEqual(paused['usage']['used_tokens'], 1000)
-            before = store.version()
-            store.update_budget(self.flash, 5000)
-            self.assertTrue(store.state()['usage']['paused'])
-            store.resume(); ready = store.wait()
-            self.assertEqual(len(calls), 4)
-            self.assertEqual(ready['status'], 'ready')
-            self.assertEqual(ready['usage']['used_tokens'], 4000)
-            self.assertNotEqual(before, store.version())
-            self.assertEqual(store.get_index().vectors.shape, (4, 3))
+    # 说明：原 test_real_budget_ledger_contract_* 已删除。
+    # 额度账本（update_budget / state()['usage']）在 P10 夜跑时整体下线，
+    # settings.yaml 现在写 token_budget 会直接报错；保留该用例只会验证一个不存在的接口。
+    # 「构建中断后只补缺失、不重算已付费片段」这条性质由
+    # test_manual_pause_saves_partial_vectors_and_resume_only_builds_missing 覆盖。
 
 
 if __name__ == '__main__':

@@ -31,6 +31,46 @@ LEAK_PATTERNS = (
 MIN_CHARS = 8
 
 
+def _first_unsourced(reply: str, observations: list[dict]) -> tuple[str, str] | None:
+    """找出正文里第一个无法溯源的片段，返回 (类别, 原文)；全部可溯源返回 None。
+
+    为什么要把「哪一段」挑出来：``validate_reply`` 只返回布尔值，真实模型
+    评测里看到「16% 的正文没有出处」却不知道是哪个数字，根本改不动。
+    这里复刻 ``_valid_guide_reply`` 的判断顺序（型号 → 数字 → 页码），
+    保证布尔值为 False 时一定能返回具体片段，两者不会不一致。
+
+    跳过规则也必须一致，否则会把「放行过的片段」误报成问题：
+        · 「20w」「1080P」这类数字+短单位不是型号；
+        · 订单号/序列号（SO2026…、SV2026…）不是型号，数字部分照常校验；
+        · 0–10 的叙述性小数字（「3 个候选」）放行。
+    """
+    payload = evidence_payload(observations)
+
+    allowed_models = narrative._collect_models(payload)
+    for token in narrative.MODEL_TOKEN_RE.findall(reply):
+        upper = token.upper()
+        if any(upper in model or model in upper for model in allowed_models):
+            continue
+        if re.fullmatch(r"\d+(?:\.\d+)?[A-Za-z]{1,2}", token):
+            continue
+        if narrative.REFERENCE_CODE_RE.fullmatch(upper):
+            continue
+        return "型号", token
+
+    allowed_numbers, allowed_pages, _ = narrative._collect_evidence(payload)
+    for number in narrative._numbers_in(reply):
+        if number in allowed_numbers:
+            continue
+        if number.isdigit() and 0 <= int(number) <= 10:
+            continue
+        return "数字", number
+
+    for page in narrative.PAGE_RE.findall(reply):
+        if int(page) not in allowed_pages:
+            return "页码", page
+    return None
+
+
 def evidence_payload(observations: list[dict]) -> dict:
     """把本轮观测包成 narrative 校验器认得的证据结构。
 
@@ -64,10 +104,18 @@ def verify_answer(text: str, observations: list[dict], *,
         if word in reply:
             return False, f"出现承诺词「{word}」"
 
+    # 长度上限由 narrative 统一管（MAX_REPLY_CHARS），这里单独报出来，
+    # 否则长度超限也会落进「无法溯源」那句话里，模型会去改事实而不是删废话。
+    if len(reply) > narrative.MAX_REPLY_CHARS:
+        return False, f"回复过长（{len(reply)} 字，上限 {narrative.MAX_REPLY_CHARS} 字）"
+
     payload = evidence_payload(observations)
     if not narrative.validate_reply(reply, payload):
+        detail = _first_unsourced(reply, observations)
+        # 有具体片段就说具体片段：模型照着改得动，人也看得懂为什么不过。
+        hint = f"：{detail[0]}「{detail[1]}」在本轮工具输出里没有出现过" if detail else ""
         return False, ("型号、数字或页码无法在本轮工具输出里溯源"
-                       "（只能引用工具返回过的值与页码，0–10 的小数字除外）")
+                       "（只能引用工具返回过的值与页码，0–10 的小数字除外）" + hint)
     return True, ""
 
 

@@ -20,6 +20,7 @@ from decimal import Decimal
 
 from ..storage import pg
 from .models import InventoryRecord, Promotion, Sku, Store
+from . import storefront
 from .storefront import product_title, tv_size
 
 # 演示价格区间（元）。仅用于 mock；区间刻意覆盖各品类主流价位。
@@ -169,7 +170,8 @@ def _build_skus(products: list[tuple]) -> list[dict]:
             "title": sku.title,
             "sale_price": sku.sale_price,
             "list_price": sku.list_price,
-            "image_url": f"/api/shop/render/{product_id}.svg",
+            # 渲染图地址带版本参数 r，用于击穿浏览器长缓存（见 storefront.render_url）
+            "image_url": storefront.render_url(product_id, 0),
         })
     return out
 

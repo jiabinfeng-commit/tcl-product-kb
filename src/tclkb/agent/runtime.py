@@ -69,6 +69,83 @@ def _dsn() -> str:
     return info.dsn(pg._password())  # noqa: SLF001 - 复用同一处密码读取逻辑
 
 
+# checkpointer 的四张表由 ``PostgresSaver.setup()`` 自动创建，**不带任何注释**。
+# 它们恰恰是排查「会话为什么续不上 / 状态为什么丢了」的第一现场，必须在库里
+# 直接看得懂，而不是让人去翻 LangGraph 源码。结构固定（字符串/JSONB/bytea），
+# 所以注释写死在代码里，启动时幂等刷一遍。
+CHECKPOINT_COMMENTS: tuple[tuple[str, str, dict[str, str]], ...] = (
+    (
+        "checkpoints",
+        "LangGraph 检查点：每个线程在每个节点执行后的状态快照（会话续跑的真相来源）",
+        {
+            "thread_id": "会话线程号；与 conv_session.agent_thread_id 一一对应",
+            "checkpoint_ns": "命名空间；单图对话为空串，子图会带命名前缀",
+            "checkpoint_id": "检查点 id；每次节点执行后追加，按字典序递增",
+            "parent_checkpoint_id": "上一个检查点 id；回溯与时间旅行用",
+            "type": "快照的序列化类型（msgpack/json）",
+            "checkpoint": "状态快照本体：messages / observations / pending_action 等",
+            "metadata": "写入方元数据：来源节点、步数、写入时间等",
+        },
+    ),
+    (
+        "checkpoint_blobs",
+        "LangGraph 检查点的大字段分片：channel 的版本化二进制值（消息、工具输出等）",
+        {
+            "thread_id": "会话线程号；与 checkpoints 对应",
+            "checkpoint_ns": "命名空间；与 checkpoints.checkpoint_ns 对应",
+            "channel": "状态通道名，如 messages / observations / answer",
+            "version": "该通道的版本号；多个 checkpoint 复用同一份 blob 时用",
+            "type": "值的序列化类型（msgpack/json 等）",
+            "blob": "序列化后的值本体（bytea）",
+        },
+    ),
+    (
+        "checkpoint_writes",
+        "LangGraph 检查点的待提交写入：记录每个任务对通道的写入，用于崩溃后恢复",
+        {
+            "thread_id": "会话线程号；与 checkpoints 对应",
+            "checkpoint_ns": "命名空间；与 checkpoints.checkpoint_ns 对应",
+            "checkpoint_id": "所属检查点 id",
+            "task_id": "产生这次写入的图任务 id",
+            "idx": "同一任务内多次写入的序号",
+            "channel": "被写入的状态通道名",
+            "type": "值的序列化类型",
+            "blob": "序列化后的写入值（bytea）",
+            "task_path": "任务在图中的路径（子图/并行分支定位用）",
+        },
+    ),
+    (
+        "checkpoint_migrations",
+        "LangGraph 检查点表结构的迁移版本记录（由 PostgresSaver 维护）",
+        {"v": "已执行的迁移版本号；升级 LangGraph 后据此判断是否要补迁移"},
+    ),
+)
+
+
+def annotate_checkpoint_tables(conn) -> None:
+    """给 checkpointer 自建的四张表补注释（幂等，可重复执行）。
+
+    参数 conn 是 ``PostgresSaver`` 使用的同一条 autocommit 连接。
+    注释失败只告警、不影响检查点读写——注释是给人看的元数据，
+    不该因为它让「会话续跑」这个核心能力降级。
+    """
+    from psycopg import sql
+
+    try:
+        with conn.cursor() as cur:
+            for table, table_comment, columns in CHECKPOINT_COMMENTS:
+                # COMMENT 语句不接受 %s 占位符（它要的是字面量），
+                # 只能用 psycopg.sql 的 Identifier/Literal 拼，防注入也保持一致。
+                cur.execute(sql.SQL("COMMENT ON TABLE {} IS {}").format(
+                    sql.Identifier(table), sql.Literal(table_comment)))
+                for column, column_comment in columns.items():
+                    cur.execute(sql.SQL("COMMENT ON COLUMN {}.{} IS {}").format(
+                        sql.Identifier(table), sql.Identifier(column),
+                        sql.Literal(column_comment)))
+    except Exception as exc:  # noqa: BLE001 - 注释失败不阻断
+        print(f"[warn] checkpointer 表注释写入失败：{exc}")
+
+
 # 确认/取消的判定词表。只用于图处于暂停态时解读用户这句话的意思：
 #   · 命中取消词 → 取消；命中确认词 → 提交；都不是 → 视为「取消并重新提问」
 # 整句判定用的短语：去掉标点与空格后「完全相等」才算命中。
@@ -211,6 +288,8 @@ class AgentRuntime:
             saver = PostgresSaver(conn)
             # setup() 建 checkpoint_* 四张表（幂等，可重复执行）。
             saver.setup()
+            # 自动建的表没有注释，这里补上（幂等，失败只告警）。
+            annotate_checkpoint_tables(conn)
             return saver
         except Exception as exc:  # noqa: BLE001 - 降级而不是阻断
             print(f"[warn] PostgresSaver 不可用，退回到内存 checkpointer：{exc}")
@@ -264,6 +343,27 @@ class AgentRuntime:
                     for role, content, payload, created in reversed(rows)]
         return {"session_id": session_id, "thread_id": thread_id,
                 "messages": messages, "notice": self._demo_notice()}
+
+    def pending_action(self, session_id: str, user_id: str) -> dict | None:
+        """当前线程是否停在确认闸门；是则返回前端渲染按钮需要的信息。
+
+        为什么要有这个查询：确认卡片是「上一轮结束时画出来的」，
+        刷新页面后投影里只有那句话、没有按钮。用户明明还能输入「确认」提交，
+        但界面上找不到入口，看起来像卡住了。这里直接读图状态（真相在 checkpointer），
+        不额外存一份到投影表里——存两份迟早不一致。
+
+        返回 ``{kind, summary, ask}``，与 SSE 里 ``confirm.request`` 的载荷同构，
+        前端复用同一个渲染分支。
+        """
+        session = self.get_session(session_id, user_id)
+        if session is None:
+            return None
+        config = {"configurable": {"thread_id": session["thread_id"]}}
+        payload = self._pending_interrupt(config)
+        if payload is None:
+            return None
+        return {"kind": payload.get("kind"), "summary": payload.get("summary"),
+                "ask": payload.get("ask")}
 
     @staticmethod
     def _demo_notice() -> str:

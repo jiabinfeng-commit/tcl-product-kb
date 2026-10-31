@@ -9,6 +9,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -59,6 +60,14 @@ class ModelStore:
         self.db_path = self.root / 'profiles.sqlite'
         self.marker = self.root / 'state.json'
         self.cache_path = self.data_dir / 'index/cloud_embedding_cache.sqlite'
+        # 向量落盘后端：npy（默认，历史行为）| milvus（Milvus Lite 单文件库）。
+        # 用环境变量切换而不是配置字段，避免动 schemas.py 的严格校验；
+        # 读取路径与 npy 完全一致（整代取回 ndarray 后 numpy 打分），所以检索语义不变。
+        self.vector_backend = (os.environ.get('TCLKB_VECTOR_BACKEND') or 'npy').strip().lower()
+        if self.vector_backend not in {'npy', 'milvus'}:
+            raise ValueError("TCLKB_VECTOR_BACKEND 只能是 npy 或 milvus")
+        self.milvus_uri = Path(os.environ.get('TCLKB_MILVUS_URI')
+                               or (self.data_dir / 'index/milvus.db')).expanduser()
         self._factory = embedding_factory or CloudEmbedding
         self._thread = None
         self._thread_lock = threading.Lock()
@@ -322,6 +331,12 @@ class ModelStore:
             return
         vectors = np.stack([found[hashes[i]] for i in rows]).astype(np.float32)
         current = self._profile(profile['id'])
+        if self.vector_backend == 'milvus' and status != 'ready':
+            # 构建中途不落 Milvus：否则每 100 条就要整代重写一遍（累计 O(n²) 写入）。
+            # 期间旧代继续服务，ready 时一次性发布，检索侧不会看到半成品。
+            self._set(profile['id'], status=status, embedded=len(rows), total=len(chunks),
+                      corpus_sha256=corpus_checksum(chunks), error='')
+            return
         if current['generation']:
             try:
                 old_vectors, old_rows, _ = self._read_generation(current['generation'], chunks, embedder)
@@ -335,24 +350,69 @@ class ModelStore:
                 pass
         directory = self.root / 'generations' / profile['id'] / uuid.uuid4().hex
         directory.mkdir(parents=True)
-        with (directory / 'vectors.npy').open('wb') as stream:
-            np.save(stream, vectors, allow_pickle=False)
-            stream.flush()
-            import os
-            os.fsync(stream.fileno())
-        _atomic_json(directory / 'rows.json', rows)
-        _atomic_json(directory / 'chunks.json', [c.to_dict() for c in chunks])
-        meta = {**embedder.metadata(), 'embedding_config_sha256': embedder.fingerprint(),
-                'schema_version': SCHEMA_VERSION, 'preprocessing': PREPROCESSING,
-                'corpus_sha256': corpus_checksum(chunks), 'chunks': len(chunks), 'embedded': len(rows),
-                'vectors_sha256': file_sha256(directory / 'vectors.npy'),
-                'rows_sha256': file_sha256(directory / 'rows.json')}
+        rows_sha = None
+        if self.vector_backend == 'milvus':
+            from . import milvus_index
+
+            collection = f"chunks_{uuid.uuid4().hex}"
+            milvus_index.write_collection(self.milvus_uri, collection, rows,
+                                          vectors, embedder.dimension)
+            _atomic_json(directory / 'rows.json', rows)
+            _atomic_json(directory / 'chunks.json', [c.to_dict() for c in chunks])
+            rows_sha = file_sha256(directory / 'rows.json')
+            meta = {**embedder.metadata(), 'embedding_config_sha256': embedder.fingerprint(),
+                    'schema_version': SCHEMA_VERSION, 'preprocessing': PREPROCESSING,
+                    'corpus_sha256': corpus_checksum(chunks), 'chunks': len(chunks),
+                    'embedded': len(rows), 'backend': 'milvus', 'collection': collection,
+                    'vectors_sha256': milvus_index.vectors_digest(vectors),
+                    'rows_sha256': rows_sha}
+        else:
+            with (directory / 'vectors.npy').open('wb') as stream:
+                np.save(stream, vectors, allow_pickle=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            _atomic_json(directory / 'rows.json', rows)
+            _atomic_json(directory / 'chunks.json', [c.to_dict() for c in chunks])
+            meta = {**embedder.metadata(), 'embedding_config_sha256': embedder.fingerprint(),
+                    'schema_version': SCHEMA_VERSION, 'preprocessing': PREPROCESSING,
+                    'corpus_sha256': corpus_checksum(chunks), 'chunks': len(chunks), 'embedded': len(rows),
+                    'vectors_sha256': file_sha256(directory / 'vectors.npy'),
+                    'rows_sha256': file_sha256(directory / 'rows.json')}
         _atomic_json(directory / 'meta.json', meta)
         # Read/validate everything before a transaction advances the pointer.
         self._read_generation(directory.relative_to(self.root).as_posix(), chunks, embedder)
         self._set(profile['id'], status=status, embedded=len(rows), total=len(chunks),
                   generation=directory.relative_to(self.root).as_posix(),
                   corpus_sha256=meta['corpus_sha256'], error='')
+        if self.vector_backend == 'milvus':
+            self._prune_collections(keep=meta['collection'],
+                                    previous=self._collection_of(current['generation']))
+
+    def _collection_of(self, relative):
+        """从代际目录的 meta.json 里取出 collection 名；非 milvus 代返回 None。"""
+        if not relative:
+            return None
+        try:
+            meta = json.loads((self.root / relative / 'meta.json').read_text())
+        except (OSError, ValueError):
+            return None
+        return meta.get('collection') if meta.get('backend') == 'milvus' else None
+
+    def _prune_collections(self, keep, previous=None):
+        """只保留当前代与上一代：留一代用于回滚，其余删除避免无限增长。"""
+        from . import milvus_index
+
+        try:
+            names = milvus_index.list_collections(self.milvus_uri)
+        except Exception:  # noqa: BLE001 - 清理失败不影响正确性，只占磁盘
+            return
+        for name in names:
+            if not name.startswith('chunks_') or name in {keep, previous}:
+                continue
+            try:
+                milvus_index.drop_collection(self.milvus_uri, name)
+            except Exception:  # noqa: BLE001
+                pass
 
     def _read_generation(self, relative, chunks, embedder):
         directory = (self.root / relative).resolve()
@@ -364,13 +424,23 @@ class ModelStore:
                 or meta['embedding_config_sha256'] != embedder.fingerprint()
                 or meta['corpus_sha256'] != corpus_checksum(chunks)):
             raise ValueError('模型或语料版本已经变化')
-        if file_sha256(directory / 'vectors.npy') != meta['vectors_sha256'] or file_sha256(directory / 'rows.json') != meta['rows_sha256']:
-            raise ValueError('模型索引校验失败')
         rows = json.loads((directory / 'rows.json').read_text())
         if (not isinstance(rows, list) or not all(type(i) is int and 0 <= i < len(chunks) for i in rows)
                 or len(set(rows)) != len(rows)):
             raise ValueError('向量切片映射无效')
-        vectors = np.load(directory / 'vectors.npy', allow_pickle=False, mmap_mode='r')
+        if file_sha256(directory / 'rows.json') != meta['rows_sha256']:
+            raise ValueError('模型索引校验失败')
+        if meta.get('backend') == 'milvus':
+            from . import milvus_index
+
+            vectors = milvus_index.read_collection(self.milvus_uri, meta['collection'],
+                                                   rows, embedder.dimension)
+            if milvus_index.vectors_digest(vectors) != meta['vectors_sha256']:
+                raise ValueError('模型索引校验失败')
+        else:
+            if file_sha256(directory / 'vectors.npy') != meta['vectors_sha256']:
+                raise ValueError('模型索引校验失败')
+            vectors = np.load(directory / 'vectors.npy', allow_pickle=False, mmap_mode='r')
         if (vectors.shape != (len(rows), embedder.dimension) or vectors.dtype != np.float32
                 or not np.isfinite(vectors).all() or not np.allclose(np.linalg.norm(vectors, axis=1), 1, atol=1e-4)):
             raise ValueError('模型索引维度或数值无效')
@@ -386,6 +456,10 @@ class ModelStore:
             directory = self.root / profile['generation']
             generation_stamp = tuple((p.stat().st_mtime_ns, p.stat().st_size) if p.exists() else (0, 0)
                                      for p in (directory / 'vectors.npy', directory / 'rows.json', directory / 'meta.json'))
+            if self.vector_backend == 'milvus':
+                # milvus 后端的向量在 db 文件里，向量变化不体现在代际目录上，必须一起纳入缓存键。
+                generation_stamp += ((self.milvus_uri.stat().st_mtime_ns,
+                                      self.milvus_uri.stat().st_size) if self.milvus_uri.exists() else (0, 0),)
         key = (profile['id'], profile['generation'], checksum, generation_stamp)
         cached_index = self._index_cache.get(key)
         if cached_index is not None:
@@ -553,6 +627,11 @@ class ModelStore:
             self.pause(self._current_build)
         if wait and self._thread:
             self._thread.join(10)
+        if self.vector_backend == 'milvus':
+            # milvus-lite 独占 db 文件：进程内不释放，另一个进程（脚本/调试）就打不开。
+            from . import milvus_index
+
+            milvus_index.close_all()
 
     def _bootstrap_legacy(self):
         """Import valid paid legacy rows without requiring any legacy live vector."""

@@ -378,7 +378,10 @@ class ShopPhase3Checks(unittest.TestCase):
         })
         self.assertFalse(result["refused"])
         self.assertEqual(result["matched"], 2)
-        self.assertEqual(result["total_in_category"], 19)
+        # 品类总量随知识库扩容变化，与库内在售 SKU 数比对，不再写死 19。
+        self.assertEqual(result["total_in_category"], db_rows(
+            "SELECT count(*) FROM shop_sku WHERE category_id='refrigerator' "
+            "AND status='on_sale'")[0][0])
         self.assertTrue(all(c["category_id"] == "refrigerator"
                             for c in result["candidates"]))
 
@@ -487,7 +490,10 @@ class ShopPhase3Checks(unittest.TestCase):
         self.assertEqual(trace[0]["tool"], "search_products")
         self.assertEqual(trace[0]["args"]["category_id"], "refrigerator")
         self.assertEqual(trace[0]["result"]["candidates"], len(result["candidates"]))
-        self.assertEqual(trace[0]["result"]["total_in_category"], 19)
+        # 同上：trace 里的品类总量与库内在售 SKU 数一致即可，不锁死规模。
+        self.assertEqual(trace[0]["result"]["total_in_category"], db_rows(
+            "SELECT count(*) FROM shop_sku WHERE category_id='refrigerator' "
+            "AND status='on_sale'")[0][0])
         self.assertGreaterEqual(trace[0]["elapsed_ms"], 0)
 
         knowledge_result = guide.guide("空调故障代码 E5 怎么处理")

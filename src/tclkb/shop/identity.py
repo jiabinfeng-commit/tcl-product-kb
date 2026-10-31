@@ -7,7 +7,7 @@
 演示账号
 --------
 - demo-user   普通用户，有基础档案；
-- demo-vip    VIP 用户，档案齐全（历史订单在 P5 用演示订单补齐）；
+- demo-vip    VIP 用户，档案齐全（历史订单由 ``demo_orders.ensure_orders`` 补齐）；
 - demo-guest  游客，不写 crm_profile，用来演示「无档案」路径。
 """
 
