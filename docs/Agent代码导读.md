@@ -14,10 +14,10 @@
 | 维度 | 数字 |
 |---|---|
 | 编排框架 | LangGraph `StateGraph` + `ToolNode` + `interrupt()` |
-| 工具 | **14 个**（4 个复用 `shop/toolkit`，10 个 Agent 专属） |
+| 工具 | **15 个**（4 个复用 `shop/toolkit`，11 个 Agent 专属） |
 | 图节点 | **14 个**业务节点（加 START/END 共 16），**29 条边** |
 | 业务域 | **4 个**：`guide` / `service` / `order` / `chat` |
-| 状态字段 | **17 个** |
+| 状态字段 | **19 个** |
 | SSE 事件 | **10 种** |
 | 每轮模型调用 | 通常 2 次（决策 + 表达）；闲聊/追问/红线最少 1 次或 0 次 |
 | 预算 | 6 步工具 / 20 秒软超时 / 递归上限 20 / 上下文 12 条 |
@@ -33,12 +33,12 @@
 
 | 文件 | 行数 | 一句话职责 | 重要度 |
 |---|---|---|---|
-| `src/tclkb/agent/state.py` | 100 | 图状态 + 每轮初始化 | ★★★ |
-| `src/tclkb/agent/graph.py` | 500 | 全部节点、边、条件路由 | ★★★★★ |
-| `src/tclkb/agent/tools.py` | 959 | 14 个工具、信封、分域、参数归一 | ★★★★★ |
-| `src/tclkb/agent/actions.py` | 388 | 订单/设备只读 + 两阶段写操作 | ★★★ |
-| `src/tclkb/agent/verify.py` | 141 | 证据闭包校验 | ★★★★★ |
-| `src/tclkb/agent/prompts.py` | 102 | router / plan / compose 三段提示词 | ★★★ |
+| `src/tclkb/agent/state.py` | 108 | 图状态 + 每轮初始化 | ★★★ |
+| `src/tclkb/agent/graph.py` | 526 | 全部节点、边、条件路由 | ★★★★★ |
+| `src/tclkb/agent/tools.py` | 1060 | 15 个工具、信封、分域、参数归一 | ★★★★★ |
+| `src/tclkb/agent/actions.py` | 408 | 订单/设备只读 + 两阶段写操作 | ★★★ |
+| `src/tclkb/agent/verify.py` | 164 | 证据闭包校验 | ★★★★★ |
+| `src/tclkb/agent/prompts.py` | 105 | router / plan / compose 三段提示词 | ★★★ |
 | `src/tclkb/agent/runtime.py` | 788 | 会话、图外守卫、SSE、投影 | ★★★★ |
 | `src/tclkb/agent/events.py` | 51 | SSE 事件协议 | ★★ |
 | `src/tclkb/agent/models.py` | 47 | 模型工厂 | ★ |
@@ -62,19 +62,19 @@
 | `plan_order` | 模型 | ✅ | 订单域决策 | 同上 |
 | `plan_chat` | 模型 | ✅ | 闲聊域决策（不绑工具） | 同上 |
 | `tools_guide` | ToolNode | ❌ | 执行导购域 7 个工具 | `graph.py:241` |
-| `tools_service` | ToolNode | ❌ | 执行售后域 6 个工具 | 同上 |
+| `tools_service` | ToolNode | ❌ | 执行售后域 7 个工具 | 同上 |
 | `tools_order` | ToolNode | ❌ | 执行订单域 5 个工具 | 同上 |
-| `confirm` | 代码+interrupt | ❌ | 写操作确认闸门，图在此暂停 | `graph.py:308` |
-| `commit` | 代码 | ❌ | 用户确认后真正写库 | `graph.py:325` |
-| `compose` | 模型 | ✅ | 只做表达，把事实改写成正文 | `graph.py:355` |
-| `verify` | 代码 | ❌ | 证据闭包校验，模型不能跳过 | `graph.py:382` |
-| `fallback` | 代码 | ❌ | 降级到确定性管线 | `graph.py:399` |
-| `direct` | 代码 | ❌ | 固定模板收尾（追问/转人工） | `graph.py:290` |
+| `confirm` | 代码+interrupt | ❌ | 写操作确认闸门，图在此暂停 | `graph.py:334` |
+| `commit` | 代码 | ❌ | 用户确认后真正写库 | `graph.py:351` |
+| `compose` | 模型 | ✅ | 只做表达，把事实改写成正文 | `graph.py:381` |
+| `verify` | 代码 | ❌ | 证据闭包校验，模型不能跳过 | `graph.py:408` |
+| `fallback` | 代码 | ❌ | 降级到确定性管线 | `graph.py:425` |
+| `direct` | 代码 | ❌ | 固定模板收尾（追问/转人工） | `graph.py:316` |
 
 > 转人工没有独立节点：红线在图外 `runtime._guard()` 拦下（连 router 都不跑），
 > 用户主动要求人工走 `escalate_to_human` 工具 → `direct` 收尾。
 
-装配代码集中在 `graph.py:451-496`，**一张图 60 行就能读完**。
+装配代码集中在 `graph.py:476-526`，**一张图 60 行就能读完**。
 
 ### 3.2 一轮请求的完整时序
 
@@ -111,21 +111,22 @@ START → router ──(域判定)──→ plan_<域>
    做成节点，模型就没有权限跳过校验——「模型只表达、系统定真假」靠的是结构，不是提示词自觉。
 2. **`confirm` 是节点、`commit` 不是工具**：写操作必须 `interrupt()` 暂停等用户确认；
    `commit` 根本没注册进工具清单，模型看不到、调不到。
-3. **同图多域，不拆子图**：14 个工具超过设计阈值（12）但没用子图。子图有独立 state schema，
+3. **同图多域，不拆子图**：15 个工具超过设计阈值（12）但没用子图。子图有独立 state schema，
    `observations` 要显式映射进出，`interrupt` 恢复语义和父图交错，调试成本高。
    代价是节点数从 6 变成 6 + 2×域数。
 4. **`chat` 域不注册 tools 节点**：部分模型供应商对空工具清单会报错，所以 `plan_chat → compose` 直连。
 
 ---
 
-## 四、State：17 个字段
+## 四、State：19 个字段
 
-定义在 `state.py:27`，初始化在 `state.py:74`。
+定义在 `state.py:24`，初始化在 `state.py:84`。
 
 | 分组 | 字段 | 用途 |
 |---|---|---|
 | 对话 | `messages` | `add_messages` 按 id 去重合并 |
 | 证据 | `observations` | 本轮工具返回信封，**只追加不修改**，本期证据域 |
+| 指代 | `last_candidates` / `last_devices` | 跨轮保留最近一次商品候选 / 同型号设备候选 |
 | 写操作 | `pending_action` / `confirmation` / `committed` / `confirm_request` | 草稿+令牌 / 确认结果 / 已提交令牌（幂等） / 给前端的卡片 |
 | 控制 | `step_count` / `domain` / `summary` / `verify_note` / `verify_retry` / `degraded` | 预算 / 域 / 摘要 / 失败原因 / 重写次数 / 是否降级 |
 | 身份 | `user_id` / `turn_id` / `cart_token` | **只有服务端能写** |
@@ -138,29 +139,30 @@ START → router ──(域判定)──→ plan_<域>
 
 ---
 
-## 五、工具层：14 个工具
+## 五、工具层：15 个工具
 
 ### 5.1 清单与分域
 
 | # | 工具 | 域 | 读/写 | 说明 | 代码位置 |
 |---|---|---|---|---|---|
-| 1 | `search_products` | guide | 读 | 品类+预算+尺寸/容量/制冷量+能效 | `tools.py:372` |
-| 2 | `get_product` | guide | 读 | 详情（价格/库存/参数/页码），支持按型号 | `tools.py:417` |
-| 3 | `compare_products` | guide | 读 | 2–4 款逐项对比 | `tools.py:440` |
-| 4 | `search_docs` | guide+service | 读 | 说明书 RAG | `tools.py:463` |
-| 5 | `select_candidate` | guide | 读 | 「第二个」→ product_id | `tools.py:496` |
-| 6 | `ask_user` | 全域 | 交互 | 信息不足时追问并结束本轮 | `tools.py:475` |
-| 7 | `get_orders` | order | 读 | 最近订单 | `tools.py:536` |
-| 8 | `get_order` | order | 读 | 单笔详情 | `tools.py:555` |
-| 9 | `get_delivery_estimate` | order | 读 | 配送时效（mock） | `tools.py:572` |
-| 10 | `get_devices` | service | 读 | 名下设备 | `tools.py:590` |
-| 11 | `check_warranty` | service | 读 | 保修剩余天数 | `tools.py:607` |
-| 12 | `prepare_add_to_cart` | guide | 写·第一段 | 只校验、只出草稿 | `tools.py:630` |
-| 13 | `prepare_ticket` | service | 写·第一段 | 只校验、只出草稿 | `tools.py:645` |
-| 14 | `escalate_to_human` | service+order | 动作 | 固定话术转人工 | `tools.py:659` |
+| 1 | `search_products` | guide | 读 | 品类+预算+尺寸/容量/制冷量+能效 | `tools.py:382` |
+| 2 | `get_product` | guide | 读 | 详情（价格/库存/参数/页码），支持按型号 | `tools.py:427` |
+| 3 | `compare_products` | guide | 读 | 2–4 款逐项对比 | `tools.py:450` |
+| 4 | `search_docs` | guide+service | 读 | 说明书 RAG | `tools.py:473` |
+| 5 | `select_candidate` | guide | 读 | 「第二个」→ product_id | `tools.py:513` |
+| 6 | `ask_user` | 全域 | 交互 | 信息不足时追问并结束本轮 | `tools.py:485` |
+| 7 | `get_orders` | order | 读 | 最近订单 | `tools.py:553` |
+| 8 | `get_order` | order | 读 | 单笔详情 | `tools.py:572` |
+| 9 | `get_delivery_estimate` | order | 读 | 配送时效（mock） | `tools.py:589` |
+| 10 | `get_devices` | service | 读 | 名下设备 | `tools.py:607` |
+| 11 | `check_warranty` | service | 读 | 保修剩余天数；同型号多台只返回候选 | `tools.py:624` |
+| 12 | `select_device` | service | 读 | 「第一台」→ device_id，再查保修 | `tools.py:694` |
+| 13 | `prepare_add_to_cart` | guide | 写·第一段 | 只校验、只出草稿 | `tools.py:721` |
+| 14 | `prepare_ticket` | service | 写·第一段 | 只校验、只出草稿 | `tools.py:736` |
+| 15 | `escalate_to_human` | service+order | 动作 | 固定话术转人工 | `tools.py:750` |
 
-**域可见性**（`tools.py:688` 的 `DOMAIN_TOOL_NAMES`）：
-guide 7 个 / service 6 个 / order 5 个 / chat 0 个。
+**域可见性**（`tools.py:779` 的 `DOMAIN_TOOL_NAMES`）：
+guide 7 个 / service 7 个 / order 5 个 / chat 0 个。
 
 分组目的：缩短模型看到的工具清单，降低「该查订单还是查说明书」的选择难度；
 同时让提示词里的「当前域」与工具集保持一致。
@@ -187,7 +189,7 @@ guide 7 个 / service 6 个 / order 5 个 / chat 0 个。
 
 - **零参数工具不能传 `args_schema`**：给 `get_devices` 传零字段 BaseModel，
   LangChain 的注入会整个跳过，state 拿到 `None` → `AttributeError`。
-  现在不传 schema，由函数签名推导（`tools.py:745`）。
+  现在不传 schema，由函数签名推导（`tools.py:562`）。
 - **`ToolNode.invoke()` 注入的就是你传进去的那个 dict**：只传 `{"messages": ...}` 时，
   所有按身份过滤的工具都「查无此人」。必须传 `dict(state)`（`graph.py:254`）。
 
@@ -195,7 +197,7 @@ guide 7 个 / service 6 个 / order 5 个 / chat 0 个。
 
 ## 六、证据闭包：verify 到底查什么
 
-代码在 `verify.py:84`，规则复用 `shop/narrative.py`。
+代码在 `verify.py:100`，规则复用 `shop/narrative.py`。
 
 | 规则 | 说明 |
 |---|---|
@@ -322,10 +324,10 @@ pro 延迟高 57%，结论是暂不换；换模型的硬门槛写死为「工具
 只看四处，就能讲清 80%：
 
 1. `graph.py:142-160` —— `build_graph()` 的签名和注释：**参数就是全部可调项**；
-2. `graph.py:451-496` —— 装配段：节点名、边、条件路由，**60 行看清整张图**；
-3. `state.py:27-72` —— 17 个字段，每个字段一行注释；
-4. `tools.py:688-708` —— `DOMAIN_TOOL_NAMES` + `group_by_domain`：
-   **哪 14 个工具、怎么分到 4 个域**。
+2. `graph.py:476-526` —— 装配段：节点名、边、条件路由，**60 行看清整张图**；
+3. `state.py:24-82` —— 19 个字段，每个字段一行注释；
+4. `tools.py:779-800` —— `DOMAIN_TOOL_NAMES` + `group_by_domain`：
+   **哪 15 个工具、怎么分到 4 个域**。
 
 其余全部跳过。
 
@@ -336,11 +338,11 @@ pro 延迟高 57%，结论是暂不换；换模型的硬门槛写死为「工具
 | 顺序 | 读什么 | 时长 | 读的时候只回答一个问题 |
 |---|---|---|---|
 | 1 | `state.py` 全文 | 5 min | 一轮对话有哪些状态？ |
-| 2 | `tools.py:65-231`（信封 + `_call` + `_evidence_for`） | 10 min | 工具怎么统一成信封、证据从哪抽？ |
-| 3 | `tools.py:688-851`（分组 + `build_tools`） | 10 min | 14 个工具怎么注册、分到哪个域？ |
+| 2 | `tools.py:65-237`（信封 + `_call` + `_evidence_for`） | 10 min | 工具怎么统一成信封、证据从哪抽？ |
+| 3 | `tools.py:779-973`（分组 + `build_tools`） | 10 min | 15 个工具怎么注册、分到哪个域？ |
 | 4 | `graph.py:165-240`（router + plan） | 10 min | 模型在哪决策、预算/死循环在哪拦？ |
-| 5 | `graph.py:241-353`（tools + direct + confirm + commit） | 10 min | 工具结果怎么进 `observations`、写操作怎么暂停？ |
-| 6 | `graph.py:355-449`（compose + verify + fallback + 路由） | 10 min | 校验失败怎么回到 compose、怎么降级？ |
+| 5 | `graph.py:241-380`（tools + direct + confirm + commit） | 10 min | 工具结果怎么进 `observations`、写操作怎么暂停？ |
+| 6 | `graph.py:381-473`（compose + verify + fallback + 路由） | 10 min | 校验失败怎么回到 compose、怎么降级？ |
 | 7 | `verify.py` 全文 | 5 min | 正文到底被哪几条规则卡住？ |
 | 8 | `runtime.py:377-584`（`iter_turn` + `_run`） | 10 min | HTTP 一轮怎么驱动图、事件怎么切？ |
 
@@ -352,9 +354,9 @@ pro 延迟高 57%，结论是暂不换；换模型的硬门槛写死为「工具
 |---|---|
 | 回答里出现编造的数字/型号 | `verify.py:34` + `narrative.py` 的相关正则 |
 | 模型选错工具 / 不调工具 | `prompts.py:28` + 对应 `tools.py` 的 `description` |
-| 工具查不到身份（订单/设备为空） | `graph.py:254`（是否传了 `dict(state)`）+ `tools.py:745` |
+| 工具查不到身份（订单/设备为空） | `graph.py:254`（是否传了 `dict(state)`）+ `tools.py:562` |
 | 前端时间线少一行 | `runtime.py:618` 的 `_translate` + `agentChat.js:171` |
-| 「确认」没写库 / 重复写库 | `runtime.py:191` 的整句判定 + `graph.py:325` 的 `committed` |
+| 「确认」没写库 / 重复写库 | `runtime.py:191` 的整句判定 + `graph.py:351` 的 `committed` |
 | 刷新后按钮没了 | `runtime.py:347` 的 `pending_action` + `agentChat.js` 的 `restore` |
 | 会话续不上 | `runtime.py:269` 的 checkpointer 构建 + `checkpoint_*` 表 |
 | 单轮太慢 | `settings.yaml` 的 `agent.*` + `runtime.py:534` 的软超时 |
@@ -435,17 +437,17 @@ AgentPanel 发 POST /api/shop/agent/sessions/{id}/messages
 ```
 第一轮
   plan_guide → tools_guide → prepare_add_to_cart
-      └─ actions.py:170 只校验，返回 pending_action（含 token）
-  graph.py:274  tools_node 把 pending_action 抬到 state
-  graph.py:428  route_after_tools → confirm
-  graph.py:308  interrupt() → 本轮结束，状态留在 checkpointer
+      └─ actions.py:190 只校验，返回 pending_action（含 token）
+  graph.py:291  tools_node 把 pending_action 抬到 state
+  graph.py:454  route_after_tools → confirm
+  graph.py:348  interrupt() → 本轮结束，状态留在 checkpointer
   runtime.py:551 从 snapshot 读 interrupt，发 confirm.request
 
 第二轮（用户点确认/输入「确认」）
   runtime.py:423  confirmation_decision → "confirm"
   runtime.py:496  _run(resume="confirm")
-  graph.py:325    commit
-      └─ actions.py:300 真正写库；token 记账
+  graph.py:351    commit
+      └─ actions.py:320 真正写库；token 记账
   → compose → verify → END
 ```
 
@@ -453,10 +455,10 @@ AgentPanel 发 POST /api/shop/agent/sessions/{id}/messages
 
 ```
 compose 生成正文（含证据里没有的价格）
-  → verify_node（graph.py:382）不通过，返回 verify_note
+  → verify_node（graph.py:408）不通过，返回 verify_note
   → route_after_verify → compose（带失败原因重写一次）
   → 仍不通过 → degraded=True
-  → route_after_verify → fallback（graph.py:399）
+  → route_after_verify → fallback（graph.py:425）
       └─ 调 guide.guide() 走确定性模板
   → answer.final 里 degraded=true、compose="fallback"
 ```
@@ -501,12 +503,12 @@ PYTHONPATH=src python3 scripts/agent_replay.py selfcheck
 
 | 问题 | 一句话答案 | 代码证据 |
 |---|---|---|
-| 为什么用 LangGraph | interrupt 暂停恢复、checkpointer 快照、节点级流式，自己写成本高 | `graph.py:308`、`runtime.py:269` |
-| 怎么防模型胡说 | 四层：提示词、verify 节点、溯源规则、降级兜底 | `verify.py:84` |
-| 模型能替用户下单吗 | 不能，commit 没注册成工具，中间必须 interrupt | `actions.py:300`、`tools.py:711` |
-| 怎么防越权 | user_id 不进工具参数，InjectedState 注入 | `state.py:40`、`graph.py:254` |
+| 为什么用 LangGraph | interrupt 暂停恢复、checkpointer 快照、节点级流式，自己写成本高 | `graph.py:334`、`runtime.py:269` |
+| 怎么防模型胡说 | 四层：提示词、verify 节点、溯源规则、降级兜底 | `verify.py:100` |
+| 模型能替用户下单吗 | 不能，commit 没注册成工具，中间必须 interrupt | `actions.py:320`、`tools.py:802` |
+| 怎么防越权 | user_id 不进工具参数，InjectedState 注入 | `state.py:71`、`graph.py:254` |
 | 6 步预算怎么定 | 实测平均 1 步，6 步留一倍余量 | `settings.yaml:64` |
-| 怎么防死循环 | 同工具同参数两次 + recursion_limit + 软超时 | `graph.py:222`、`runtime.py:534` |
-| 上下文太长怎么办 | 12 条上限，在 HumanMessage 边界切，确定性摘要 | `graph.py:68` |
+| 怎么防死循环 | 同工具同参数两次 + recursion_limit + 软超时 | `graph.py:223`、`runtime.py:534` |
+| 上下文太长怎么办 | 12 条上限，在 HumanMessage 边界切，确定性摘要 | `graph.py:92` |
 | 怎么评测 | 固定剧本 + 六项指标 + 录制回放，同一数据源 | `agent_scenarios.py`、`agent_metrics.py` |
 | 延迟多少 | 离线 P95 1.2s；真实模型 P95 11.6s，瓶颈在模型 | `docs/33` |

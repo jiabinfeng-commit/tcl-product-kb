@@ -141,6 +141,26 @@ def list_devices(user_id: str) -> dict:
     return {"devices": devices, "is_mock": True, "notice": store.DEMO_NOTICE}
 
 
+def find_devices(user_id: str, model: str = "") -> list[dict]:
+    """按型号查名下**所有**匹配设备，不替用户做选择。
+
+    与 find_device 的区别：同型号有多台时全部返回。静默取第一台会让用户
+    拿到另一台设备的保修信息，而工具层无从知道选错了——这类错误必须由
+    用户消歧，不能由代码猜。
+    """
+    devices = list_devices(user_id).get("devices") or []
+    text = (model or "").strip().upper()
+    if not text:
+        return devices
+    exact = [item for item in devices
+             if str(item.get("model") or "").upper() == text]
+    if exact:
+        return exact
+    return [item for item in devices
+            if text in str(item.get("model") or "").upper()
+            or str(item.get("model") or "").upper() in text]
+
+
 def find_device(user_id: str, model: str = "", index: int = 0) -> dict | None:
     """按型号或序号定位设备。
 

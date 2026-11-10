@@ -30,6 +30,22 @@ LEAK_PATTERNS = (
 # 最短正文长度：太短的回复通常是「好的」「稍等」，没有信息量。
 MIN_CHARS = 8
 
+# 同型号多台设备尚未消歧时，正文不能出现任何保修结论。
+# 这些词只出现在「结论」里；追问句（「想问哪一台」）不含它们，不会被误伤。
+AMBIGUOUS_WARRANTY_WORDS = ("在保修期内", "已过保", "过保了", "保修至", "保修到", "剩余")
+
+
+def _has_ambiguous_warranty(observations: list[dict]) -> bool:
+    """本轮是否有一台设备没能唯一确定（check_warranty 返回 ambiguous）。"""
+    for observation in observations:
+        if observation.get("tool") != "check_warranty":
+            continue
+        error = observation.get("error") or {}
+        data = observation.get("data") or {}
+        if error.get("code") == "ambiguous" or data.get("ambiguous"):
+            return True
+    return False
+
 
 def _first_unsourced(reply: str, observations: list[dict]) -> tuple[str, str] | None:
     """找出正文里第一个无法溯源的片段，返回 (类别, 原文)；全部可溯源返回 None。
@@ -103,6 +119,13 @@ def verify_answer(text: str, observations: list[dict], *,
     for word in narrative.FORBIDDEN_CLAIMS:
         if word in reply:
             return False, f"出现承诺词「{word}」"
+
+    # 设备还没消歧就下保修结论，属于「选了用户没选的那台」。
+    # 工具层已经拿掉了日期，这条兜住「不带日期的结论」（两台都在保/一台已过保）。
+    if _has_ambiguous_warranty(observations):
+        for word in AMBIGUOUS_WARRANTY_WORDS:
+            if word in reply:
+                return False, "名下有同型号多台设备尚未确认是哪一台，不能给出保修结论"
 
     # 长度上限由 narrative 统一管（MAX_REPLY_CHARS），这里单独报出来，
     # 否则长度超限也会落进「无法溯源」那句话里，模型会去改事实而不是删废话。

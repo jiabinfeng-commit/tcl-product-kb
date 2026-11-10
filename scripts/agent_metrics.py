@@ -70,6 +70,19 @@ def check_turn(result: dict) -> list[str]:
     if item["decide"] and executed_tools(items) != item["tools"]:
         reasons.append(f"工具序列 {executed_tools(items)} != 期望 {item['tools']}")
 
+    # 工具执行必须成功：只比工具名，会把 select_candidate 返回 not_found 的轮次
+    # 算成通过（用户拿到的是一句敷衍话，指标却是 100%）。
+    # 事件里只有 ok，错误码要从本轮观测里按 call_id 对回来。
+    # 「预期内查不到」（拒答剧本）由剧本显式标记，不能算故障。
+    error_by_call = {obs.get("call_id"): (obs.get("error") or {}).get("code")
+                     for obs in result.get("observations") or []}
+    failed_tools = [payload.get("tool") for payload in payload_of(items, events.TOOL_RESULT)
+                    if not payload.get("ok")
+                    and not (item.get("allow_not_found")
+                             and error_by_call.get(payload.get("id")) == "not_found")]
+    if failed_tools:
+        reasons.append(f"工具失败 {failed_tools}（返回 ok=false）")
+
     finals = payload_of(items, events.ANSWER_FINAL)
     if not finals:
         reasons.append("没有 answer.final")

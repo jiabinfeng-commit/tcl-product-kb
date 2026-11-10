@@ -59,6 +59,9 @@ run() {
   fi
 }
 
+# 端到端会真实下单/加购，消耗 mock 库存；先复位种子，
+# 否则 P1 的「库存可复现」检查在第二次运行时必然失败。
+run "商城演示种子复位" "$PYTHON" scripts/shop_init.py
 run "P1 商业数据底座" "$PYTHON" scripts/shop_check_phase1.py
 # 表/列注释必须齐备：每张表有表注释、每一列有列注释（含 checkpointer 自建表）
 run "数据库表与列注释" "$PYTHON" scripts/migrate_comments.py --check

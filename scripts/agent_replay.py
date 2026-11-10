@@ -123,10 +123,20 @@ def replay(path: Path) -> int:
 
     failures: list[str] = []
     replayed = 0
+    # 会话级状态按剧本累积：身份与「最近一次候选」都要跨轮，
+    # 而 observations 是每轮重置的证据域。回放器必须复刻这两个生命周期，
+    # 否则「第二个怎么样」这种指代在回放里会拿不到上一轮的候选。
+    session = {"user_id": "", "last_candidates": []}
+    current_scenario = ""
     for record_line in records:
+        if record_line["scenario"] != current_scenario:
+            current_scenario = record_line["scenario"]
+            session = {"user_id": record_line["user"], "last_candidates": []}
         # 每一轮用录制时的身份重建证据域：注入状态（user_id / observations）
         # 决定按身份过滤的工具能查到谁的数据，必须和录制时一致。
-        fake_state = {"user_id": record_line["user"], "cart_token": "", "observations": []}
+        fake_state = {"user_id": session["user_id"], "cart_token": "",
+                      "observations": [],
+                      "last_candidates": list(session["last_candidates"])}
         observations: list[dict] = []
         for call in record_line["tools"]:
             name = str(call.get("name") or "")
@@ -157,6 +167,18 @@ def replay(path: Path) -> int:
                                  "args": call.get("args") or {}})
             # 证据域按顺序累积：select_candidate 这类工具依赖「上一步的候选」。
             fake_state["observations"] = observations
+            # 复刻 tools 节点的搬运：成功搜索把候选抬到会话级指代，供本轮后续
+            # 的 select_candidate 与下一轮的「第二个」使用。
+            if name == "search_products" and payload.get("ok"):
+                found = (payload.get("data") or {}).get("candidates") or []
+                candidates = [{
+                    "product_id": item.get("product_id"),
+                    "model": item.get("display_model") or item.get("model"),
+                    "title": item.get("title"),
+                } for item in found[:8]]
+                if candidates:
+                    session["last_candidates"] = candidates
+                    fake_state["last_candidates"] = candidates
 
         answer = record_line["answer"]
         text = str(answer.get("text") or "")

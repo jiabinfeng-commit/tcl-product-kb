@@ -274,15 +274,41 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
             # 写操作草稿：prepare_* 工具的返回里带 pending_action，这里把它抬到 state。
             # 工具函数本身不能写 state，所以「准备态」必须由节点搬运。
             pending = None
+            candidates = None
+            devices = None
             for observation in reversed(observations):
                 data = observation.get("data") or {}
-                if observation.get("ok") and isinstance(data.get("pending_action"), dict):
+                # 多台同型号设备：候选要活过本轮，供下一轮「第一台」换算。
+                # 这条用的是 ambiguous（ok=false），所以必须在 ok 判断之前处理。
+                if devices is None and observation.get("tool") == "check_warranty" \
+                        and data.get("ambiguous"):
+                    found_devices = data.get("candidates") or []
+                    if found_devices:
+                        devices = found_devices[:8]
+                if not observation.get("ok"):
+                    continue
+                if pending is None and isinstance(data.get("pending_action"), dict):
                     pending = data["pending_action"]
+                # 会话级指代：最近一次搜索的候选要活过本轮，否则下一轮
+                # 「第二个怎么样」拿不到列表。只留换算需要的三个字段。
+                if candidates is None and observation.get("tool") == "search_products":
+                    found = data.get("candidates") or []
+                    if found:
+                        candidates = [{
+                            "product_id": item.get("product_id"),
+                            "model": item.get("display_model") or item.get("model"),
+                            "title": item.get("title"),
+                        } for item in found[:8]]
+                if pending is not None and candidates is not None:
                     break
             update: dict = {"messages": new_messages, "observations": observations,
                             "step_count": int(state.get("step_count") or 0) + 1}
             if pending is not None:
                 update["pending_action"] = pending
+            if candidates is not None:
+                update["last_candidates"] = candidates
+            if devices is not None:
+                update["last_devices"] = devices
             return update
 
         return tools_node

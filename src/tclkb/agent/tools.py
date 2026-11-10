@@ -317,10 +317,20 @@ class OrderRefArgs(BaseModel):
 
 
 class CheckWarrantyArgs(BaseModel):
-    """check_warranty 的入参：按型号或按序号定位设备，默认取第一台。"""
+    """check_warranty 的入参：按型号或按序号定位设备，默认取第一台。
+
+    刻意不暴露 device_id：一旦模型能直接传 id，它就能绕开「让用户选」，
+    从 ambiguous 候选里自己挑一台。id 只能由 select_device 在服务端换算。
+    """
 
     model: str = Field("", max_length=60, description="设备型号，例如 55T3E")
     index: int = Field(0, ge=0, le=10, description="名下设备序号，从 1 开始；0 表示第一台")
+
+
+class SelectDeviceArgs(BaseModel):
+    """select_device 的入参：上一轮候选设备里的第几台（从 1 开始）。"""
+
+    index: int = Field(..., ge=1, le=10, description="候选设备序号，从 1 开始")
 
 
 class PrepareAddToCartArgs(BaseModel):
@@ -486,7 +496,14 @@ def ask_user(args: AskUserArgs, state: Annotated[dict, InjectedState]) -> str:
 
 
 def _last_candidates(state: dict) -> list[dict]:
-    """从本轮 observations 里找最近一次 search_products 的候选列表。"""
+    """取最近一次 search_products 的候选列表。
+
+    优先读会话级字段 ``last_candidates``：指代必须跨轮存活，而 observations
+    每轮清空（它是本轮证据域）。回落到 observations 只为兼容没有该字段的旧状态。
+    """
+    stored = state.get("last_candidates") or []
+    if stored:
+        return stored
     for observation in reversed(state.get("observations") or []):
         if observation.get("tool") == "search_products" and observation.get("ok"):
             return (observation.get("data") or {}).get("candidates") or []
@@ -608,16 +625,63 @@ def check_warranty(args: CheckWarrantyArgs, state: Annotated[dict, InjectedState
     """查某台设备的保修状态：保修截止日、剩余天数、是否在保内。
 
     用户问「还在保修吗」「过保了吗」时用；只回答工具给出的日期与天数。
+
+    同型号有多台时**不回答**，只返回候选：把保修字段从返回里拿掉，
+    模型就没有可以引用的日期，也就没有猜错的机会。消歧交给用户。
     """
     from . import actions
 
     started = time.perf_counter()
-    device = actions.find_device(str(state.get("user_id") or ""), model=args.model,
-                                 index=args.index)
+    user_id = str(state.get("user_id") or "")
+    not_found = _respond("check_warranty", {}, started=started, ok=False, error={
+        "code": "not_found",
+        "message": f"名下没有找到 {args.model or '该'} 设备",
+    })
+
+    if args.model:
+        matches = actions.find_devices(user_id, model=args.model)
+        if not matches:
+            return not_found
+        if len(matches) > 1:
+            return _respond("check_warranty", {
+                "ambiguous": True,
+                "candidates": [{
+                    "device_id": item.get("device_id"),
+                    "model": item.get("model"),
+                    # 只留可区分信息，不留保修日期：日期一旦出现，模型就能猜一台
+                    # 且能通过证据校验（真实踩过「二选一随便挑」）。
+                    "serial_tail": str(item.get("serial_no") or "")[-4:],
+                    "purchased_at": item.get("purchased_at"),
+                } for item in matches],
+            }, started=started, ok=False, error={
+                "code": "ambiguous",
+                "message": "名下有多台同型号设备，需要用户指定是哪一台",
+            })
+        device = matches[0]
+    else:
+        device = actions.find_device(user_id, index=args.index)
+        if device is None:
+            return not_found
+
+    return _respond("check_warranty", {
+        "device": device,
+        "warranty_end": device.get("warranty_end"),
+        "days_left": device.get("days_left"),
+        "in_warranty": device.get("in_warranty"),
+    }, started=started)
+
+
+def _warranty_for_device(user_id: str, device_id: int) -> str:
+    """按 device_id 取保修信息（仅供服务端换算函数调用，不对模型暴露）。"""
+    from . import actions
+
+    started = time.perf_counter()
+    device = next((item for item in actions.list_devices(user_id).get("devices") or []
+                   if int(item.get("device_id") or 0) == int(device_id)), None)
     if device is None:
         return _respond("check_warranty", {}, started=started, ok=False, error={
             "code": "not_found",
-            "message": f"名下没有找到 {args.model or '该'} 设备",
+            "message": "名下没有这台设备",
         })
     return _respond("check_warranty", {
         "device": device,
@@ -625,6 +689,33 @@ def check_warranty(args: CheckWarrantyArgs, state: Annotated[dict, InjectedState
         "days_left": device.get("days_left"),
         "in_warranty": device.get("in_warranty"),
     }, started=started)
+
+
+def select_device(args: SelectDeviceArgs, state: Annotated[dict, InjectedState]) -> str:
+    """把「第一台/第二台」换算成具体设备，并返回它的保修信息。
+
+    候选来自上一轮 check_warranty 的 ambiguous 返回，由 tools 节点抬到
+    state.last_devices。这是唯一的「序号 → device_id」换算点，模型不能自己猜 id。
+    """
+    started = time.perf_counter()
+    candidates = state.get("last_devices") or []
+    if not candidates:
+        return _respond("select_device", {}, started=started, ok=False, error={
+            "code": "not_found",
+            "message": "本轮还没有候选设备，先调用 check_warranty",
+        })
+    if args.index > len(candidates):
+        return _respond("select_device", {}, started=started, ok=False, error={
+            "code": "invalid_args",
+            "message": f"只有 {len(candidates)} 台候选，序号从 1 开始",
+        })
+    device_id = int(candidates[args.index - 1].get("device_id") or 0)
+    if not device_id:
+        return _respond("select_device", {}, started=started, ok=False, error={
+            "code": "unavailable",
+            "message": "候选设备缺少 id，无法定位",
+        })
+    return _warranty_for_device(str(state.get("user_id") or ""), device_id)
 
 
 def prepare_add_to_cart(args: PrepareAddToCartArgs,
@@ -688,8 +779,8 @@ def _adapt(model_cls: type[BaseModel], fn: Any):
 DOMAIN_TOOL_NAMES: dict[str, tuple[str, ...]] = {
     "guide": ("search_products", "get_product", "compare_products", "search_docs",
               "select_candidate", "ask_user", "prepare_add_to_cart"),
-    "service": ("search_docs", "get_devices", "check_warranty", "prepare_ticket",
-                "escalate_to_human", "ask_user"),
+    "service": ("search_docs", "get_devices", "check_warranty", "select_device",
+                "prepare_ticket", "escalate_to_human", "ask_user"),
     "order": ("get_orders", "get_order", "get_delivery_estimate",
               "escalate_to_human", "ask_user"),
     # 闲聊域一个工具都不给：只回应招呼与感谢，任何业务请求都该被 router 分到别的域。
@@ -753,8 +844,13 @@ def build_tools() -> list[StructuredTool]:
 
     def check_warranty_tool(model: str = "", index: int = 0,
                             state: Annotated[dict, InjectedState] = None) -> str:
-        """保修查询：型号或序号。"""
+        """保修查询：型号或序号；多台同型号时只返回候选，等用户选定。"""
         return check_warranty(CheckWarrantyArgs(model=model, index=index), state)
+
+    def select_device_tool(index: int,
+                           state: Annotated[dict, InjectedState] = None) -> str:
+        """用户从候选设备里选第几台：把序号换算成 device_id 并查保修。"""
+        return select_device(SelectDeviceArgs(index=index), state)
 
     def prepare_add_to_cart_tool(product_id: int | None = None, model: str = "",
                                  quantity: int = 1,
@@ -831,8 +927,13 @@ def build_tools() -> list[StructuredTool]:
         StructuredTool.from_function(
             check_warranty_tool, name="check_warranty",
             description=("查某台设备的保修状态（截止日与剩余天数）。"
-                         "只复述工具返回的日期，不要自己推算保修政策。"),
+                         "只复述工具返回的日期，不要自己推算保修政策。"
+                         "若返回 ambiguous，说明名下有同型号多台，必须让用户选，不要自己挑。"),
             args_schema=CheckWarrantyArgs),
+        StructuredTool.from_function(
+            select_device_tool, name="select_device",
+            description=("用户回答「第一台/第二台」时，用它把序号换算成设备并查保修。"
+                         "只在 check_warranty 返回候选之后使用；不要用它猜用户没指定的设备。")),
         # ---- M2：写操作（第一段）与转人工 ----
         StructuredTool.from_function(
             prepare_add_to_cart_tool, name="prepare_add_to_cart",
@@ -864,6 +965,7 @@ TOOL_LABELS: dict[str, str] = {
     "get_delivery_estimate": "查询配送时效",
     "get_devices": "查询名下设备",
     "check_warranty": "查询保修",
+    "select_device": "定位设备",
     "prepare_add_to_cart": "准备加购",
     "prepare_ticket": "准备报修",
     "escalate_to_human": "转人工",
@@ -902,6 +1004,8 @@ def summarize_args(name: str, args: dict) -> str:
         return f"准备报修 {args.get('model') or ''}：{str(args.get('symptom') or '')[:20]}"
     if name == "escalate_to_human":
         return "转人工客服"
+    if name == "select_device":
+        return f"定位第 {args.get('index') or 1} 台设备"
     return TOOL_LABELS.get(name, name)
 
 
@@ -935,7 +1039,7 @@ def summarize_result(observation: dict) -> str:
         return str(data.get("estimate") or "已给出时效判断")
     if tool == "get_devices":
         return f"名下 {len(data.get('devices') or [])} 台设备"
-    if tool == "check_warranty":
+    if tool in {"check_warranty", "select_device"}:
         device = data.get("device") or {}
         return f"{device.get('model')} · " + (
             "保内" if data.get("in_warranty") else "已过保")

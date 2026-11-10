@@ -45,8 +45,12 @@ DEMO_ORDER_NO = "SO20261030075732328797"
 
 def turn(user_text: str, decide: list | None = None, compose: list | None = None,
          *, tools: tuple = (), answer_has: tuple = (), degraded: bool = False,
-         pauses: bool = False) -> dict:
-    """构造一轮剧本（参数含义见模块注释）。"""
+         pauses: bool = False, allow_not_found: bool = False) -> dict:
+    """构造一轮剧本（参数含义见模块注释）。
+
+    allow_not_found：这条剧本的正确答案就是「没有」。例如拒答剧本里
+    search_docs 返回 not_found 是预期结果，不能被算成工具故障。
+    """
     return {
         "user": user_text,
         "decide": list(decide or []),
@@ -55,6 +59,7 @@ def turn(user_text: str, decide: list | None = None, compose: list | None = None
         "answer_has": list(answer_has),
         "degraded": degraded,
         "pauses": pauses,
+        "allow_not_found": allow_not_found,
     }
 
 
@@ -129,7 +134,7 @@ SCENARIOS: list[dict] = [
                                      "category_id": "", "top_k": 3}),
                      final("说明查不到")],
                  compose=["这个问题在说明书里没有找到对应内容，我不能凭印象回答，建议转人工客服确认。"],
-                 tools=("search_docs",), answer_has=("转人工",)),
+                 tools=("search_docs",), answer_has=("转人工",), allow_not_found=True),
         ],
     },
     {

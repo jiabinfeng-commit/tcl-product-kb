@@ -14,6 +14,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
@@ -35,6 +36,12 @@ from agent_fixtures import (  # noqa: E402
 
 from tclkb.agent import events  # noqa: E402
 from tclkb.agent.runtime import reset_runtime  # noqa: E402
+from tclkb.agent.tools import (  # noqa: E402
+    CheckWarrantyArgs,
+    SelectDeviceArgs,
+    check_warranty,
+    select_device,
+)
 from tclkb.agent.verify import verify_answer  # noqa: E402
 
 # 表达模型的剧本消息需要显式构造 AIMessage。
@@ -273,6 +280,90 @@ class TestSSE(unittest.TestCase):
         # delta 必须全部出现在 final 之前（先校验后发送）
         self.assertLess(names.index(events.ANSWER_FINAL), names.index(events.TURN_END))
         self.assertGreater(names.index(events.ANSWER_DELTA), names.index(events.TOOL_RESULT))
+
+
+class TestWarrantyDisambiguation(unittest.TestCase):
+    """同型号多台设备：必须让用户选，不能替用户挑一台。
+
+    这组用例锁住三件事：
+        ① 多台时工具不返回任何保修日期（模型没有可引用的值）；
+        ② 用户选定后能按序号换算到正确设备；
+        ③ 即使模型绕开工具编出结论，verify 也会拒。
+    """
+
+    DEVICES = [
+        {"device_id": 11, "model": "55T7E", "serial_no": "SN-AAAA-1111",
+         "purchased_at": "2025-01-02", "warranty_end": "2027-01-01",
+         "days_left": 300, "in_warranty": True},
+        {"device_id": 12, "model": "55T7E", "serial_no": "SN-BBBB-2222",
+         "purchased_at": "2026-02-03", "warranty_end": "2028-02-02",
+         "days_left": 700, "in_warranty": True},
+    ]
+
+    def test_same_model_returns_candidates_without_dates(self) -> None:
+        """多台同型号：返回候选，但不给任何保修日期。"""
+        with mock.patch("tclkb.agent.actions.list_devices",
+                        return_value={"devices": self.DEVICES}):
+            payload = json.loads(check_warranty(
+                CheckWarrantyArgs(model="55T7E"), {"user_id": "u"}))
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["error"]["code"], "ambiguous")
+        self.assertEqual(len(payload["data"]["candidates"]), 2)
+        rendered = json.dumps(payload["data"], ensure_ascii=False)
+        self.assertNotIn("warranty_end", rendered)
+        self.assertNotIn("2027-01-01", rendered)
+        self.assertNotIn("2028-02-02", rendered)
+
+    def test_single_match_still_answers(self) -> None:
+        """只有一台时行为不变，直接给日期。"""
+        with mock.patch("tclkb.agent.actions.list_devices",
+                        return_value={"devices": self.DEVICES[:1]}):
+            payload = json.loads(check_warranty(
+                CheckWarrantyArgs(model="55T7E"), {"user_id": "u"}))
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["data"]["warranty_end"], "2027-01-01")
+
+    def test_select_device_resolves_index(self) -> None:
+        """用户说「第一台」后，按候选序号拿到正确的设备。"""
+        state = {"user_id": "u", "last_devices": [
+            {"device_id": 11, "model": "55T7E", "serial_tail": "1111"},
+            {"device_id": 12, "model": "55T7E", "serial_tail": "2222"},
+        ]}
+        with mock.patch("tclkb.agent.actions.list_devices",
+                        return_value={"devices": self.DEVICES}):
+            payload = json.loads(select_device(SelectDeviceArgs(index=2), state))
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["data"]["device"]["device_id"], 12)
+        self.assertEqual(payload["data"]["warranty_end"], "2028-02-02")
+
+    def test_verify_rejects_conclusion_before_selection(self) -> None:
+        """没消歧就下结论（尤其是不带日期的结论），verify 必须拒。"""
+        observations = [{
+            "tool": "check_warranty", "ok": False,
+            "error": {"code": "ambiguous", "message": "多台同型号"},
+            "data": {"ambiguous": True, "candidates": [
+                {"device_id": 11, "model": "55T7E", "serial_tail": "1111"},
+                {"device_id": 12, "model": "55T7E", "serial_tail": "2222"}]},
+            "evidence": [],
+        }]
+        ok, reason = verify_answer("这两台都还在保修期内，放心用。", observations)
+        self.assertFalse(ok)
+        self.assertIn("尚未确认", reason)
+
+    def test_verify_allows_disambiguation_question(self) -> None:
+        """追问句不含结论，不能被误伤。"""
+        observations = [{
+            "tool": "check_warranty", "ok": False,
+            "error": {"code": "ambiguous", "message": "多台同型号"},
+            "data": {"ambiguous": True, "candidates": [
+                {"device_id": 11, "model": "55T7E", "serial_tail": "1111"},
+                {"device_id": 12, "model": "55T7E", "serial_tail": "2222"}]},
+            "evidence": [],
+        }]
+        ok, reason = verify_answer(
+            "你名下有两台同型号电视，一台是去年买的，一台是今年买的，想问哪一台的保修？",
+            observations)
+        self.assertTrue(ok, reason)
 
 
 if __name__ == "__main__":

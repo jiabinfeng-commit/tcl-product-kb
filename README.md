@@ -8,7 +8,7 @@
 
 ---
 
-## 当前状态（2026-10-31）
+## 当前状态（2026-11-10）
 
 | 维度 | 现状 |
 |---|---|
@@ -18,8 +18,8 @@
 | 模型 | 嵌入：本机 Ollama `bge-m3:latest`（1024 维，免费）；生成：云端 `deepseek-flash` |
 | 商城 | 305 个在售 SKU、20 家门店 / 6 城；全部虚构品牌与 mock 数据 |
 | 账户 | P9 手机号 + 密码登录（PBKDF2）、地址、收藏、优惠券、评价、物流、退款；`X-Demo-User` 演示旁路保留 |
-| Agent | P10 LangGraph 工具循环：4 域 14 工具、证据闭包、确认闸门、Postgres 断点恢复、SSE、MCP |
-| 回归 | `bash scripts/check_all.sh` **21/21 通过**（含前端构建、MCP、端到端导购/售后） |
+| Agent | P10 LangGraph 工具循环：4 域 15 工具、证据闭包、确认闸门、Postgres 断点恢复、SSE、MCP |
+| 回归 | `bash scripts/check_all.sh` **22/22 通过**（含种子复位、前端构建、MCP、端到端导购/售后） |
 
 ---
 

@@ -32,6 +32,8 @@ class AgentState(TypedDict, total=False):
         observations   本轮工具输出信封，元素形如
                        {"tool": "search_products", "ok": True, "data": {...},
                         "evidence": [...], "error": None, "meta": {...}}
+        last_candidates 会话级指代：最近一次商品搜索的候选（跨轮不失效）
+        last_devices   会话级指代：多台同型号设备的候选（跨轮不失效）
         pending_action 待确认写操作的草稿 + 一次性令牌（M2 的 interrupt 用）
         step_count     本轮已执行工具次数，用于预算
         domain         当前域：guide / service / order，决定挂哪组工具
@@ -54,6 +56,14 @@ class AgentState(TypedDict, total=False):
     # 普通列表（覆盖语义）：每轮由 tools 节点写入「历史 + 本次新增」的合并结果，
     # 新一轮从空列表开始，保证证据域只覆盖本轮。
     observations: list[dict[str, Any]]
+    # 会话级指代：最近一次 search_products 的候选（product_id/model/title）。
+    # 刻意不随轮次清空——「第二个怎么样」的“第二个”指向上一轮的候选，
+    # 把指代塞进 observations 会让它在下一轮消失（真实踩过）。
+    # 不放进 initial_state：状态里没有它时按空列表处理，写入后由 checkpointer 延续。
+    last_candidates: list[dict[str, Any]]
+    # 会话级指代：多台同型号设备的候选。用户说「第一台」时要换算成 device_id，
+    # 同样不能塞进按轮清空的 observations。
+    last_devices: list[dict[str, Any]]
     pending_action: dict[str, Any] | None
     step_count: int
     domain: str

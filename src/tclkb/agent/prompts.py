@@ -79,7 +79,10 @@ def plan_system(domain: str) -> str:
                   "用户明确要买某件时可用 prepare_add_to_cart（会先让用户确认）。"),
         "service": ("当前域：售后。先 get_devices / check_warranty 确认设备与保修，"
                     "再用 search_docs 找说明书步骤；用户明确要报修时用 prepare_ticket；"
-                    "涉及拆机、电路、制冷剂、燃气必须转人工。"),
+                    "涉及拆机、电路、制冷剂、燃气必须转人工。"
+                    "check_warranty 返回 ambiguous 表示名下有同型号多台：必须用 ask_user "
+                    "让用户按序列号尾号或购买日期选，不要自己挑一台；用户回答"
+                    "「第一台/第二台」后用 select_device 换算。"),
         "order": "当前域：订单。先 get_orders 找到订单，再 get_order / get_delivery_estimate。",
         "chat": "当前域：闲聊。不需要工具，直接简短回应。",
     }.get(domain or "guide", "当前域：购物咨询。")
