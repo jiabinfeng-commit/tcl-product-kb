@@ -1,0 +1,111 @@
+# 在线服务编排：PostgreSQL + Ollama(bge-m3) + FastAPI（含已构建的 Vue SPA）。
+#
+# 用法：
+#   cp deploy/.env.example deploy/.env     # 填数据库密码与 DeepSeek 密钥
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#
+# 数据不在镜像里：app 把宿主机 ../data 挂到 /app/data。
+# 首次在 Linux 上部署时，容器用户（uid 10001）需要能写索引目录：
+#   sudo chown -R 10001:10001 data/index
+
+name: tclkb
+
+# 应用镜像与运行参数。init / app 两个服务共用同一份镜像。
+x-app: &app
+  image: tclkb-app:${TCLKB_TAG:-local}
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+    args:
+      PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+  # Milvus Lite 只发布 Linux x86_64 原生库；Apple Silicon 与 ARM 服务器上
+  # 必须走 amd64（Rosetta/qemu），否则装载向量库时直接失败。
+  platform: ${TCLKB_PLATFORM:-linux/amd64}
+
+# 容器内覆盖 settings.yaml 里的地址类字段，见 config/loader.py 的 _ENV_OVERRIDES。
+x-app-env: &app-env
+  TCLKB_PG_HOST: db
+  TCLKB_PG_PORT: "5432"
+  TCLKB_PG_DATABASE: ${TCLKB_PG_DATABASE:-tcl_product}
+  TCLKB_PG_USER: ${TCLKB_PG_USER:-rag}
+  TCLKB_PG_PASSWORD: ${TCLKB_PG_PASSWORD:?请在 deploy/.env 设置 TCLKB_PG_PASSWORD}
+  # 容器内的 Ollama 主机名是 compose 服务名，不是 loopback。
+  TCLKB_EMBEDDING_PROVIDER: local
+  TCLKB_EMBEDDING_MODEL: bge-m3:latest
+  TCLKB_EMBEDDING_BASE_URL: http://ollama:11434/v1
+  TCLKB_VECTOR_BACKEND: milvus
+  TCLKB_MILVUS_URI: /app/data/index/milvus.db
+
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: ${TCLKB_PG_DATABASE:-tcl_product}
+      POSTGRES_USER: ${TCLKB_PG_USER:-rag}
+      POSTGRES_PASSWORD: ${TCLKB_PG_PASSWORD:?请在 deploy/.env 设置 TCLKB_PG_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # $$ 转义：交给容器内的 shell 展开，不是 compose 插值。
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # 首次启动拉取 bge-m3；模型已在卷里时立即退出。
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    command: ["pull", "bge-m3:latest"]
+    restart: "no"
+
+  # 一次性建表/迁移/播种；全部幂等，成功后 app 才启动。
+  init:
+    <<: *app
+    environment:
+      <<: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ../data:/app/data
+    command: ["/app/deploy/entrypoint-init.sh"]
+    restart: "no"
+
+  app:
+    <<: *app
+    environment:
+      <<: *app-env
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+      ollama-pull:
+        condition: service_completed_successfully
+    volumes:
+      - ../data:/app/data
+    ports:
+      - "${TCLKB_PORT:-8000}:8000"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  ollama:

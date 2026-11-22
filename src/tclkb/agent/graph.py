@@ -423,19 +423,35 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
         return {"verify_note": reason, "degraded": True}
 
     def fallback_node(state: AgentState) -> dict:
-        """确定性管线：用现有 guide.guide 作答。
+        """确定性管线：按域选择降级实现。
 
-        事实一定正确（模板 + 库内数据），只是读起来机械。降级时前端会看到
-        degraded=true，可以显示「已切换到标准回答」。
+        为什么按域分流：此前一律调 ``guide.guide``，service 域校验失败时
+        用户拿到的是导购模板（「我先帮你看看有哪些商品」），与售后问题完全不搭。
+        售后本身有一套不依赖模型的确定性实现，正好用来兜底：
+
+            service → aftersales.troubleshoot_once（识别型号 → 检索原文步骤）
+            其余    → guide.guide（结构化筛选 + 模板）
+
+        两条降级都不写库、不做写操作；写操作在 confirm 闸门之前不会走到这里。
+        事实一定正确（模板 / 说明书原文），只是读起来机械；前端据此显示
+        degraded=true。
         """
         message = _last_user_text(state.get("messages") or [])
+        domain = str(state.get("domain") or "guide")
+        text = ""
         try:
-            from ..shop import guide
-            result = guide.guide(message, limit=3)
-            text = str(result.get("reply") or "")
+            if domain == "service":
+                from ..shop import aftersales
+                text = aftersales.troubleshoot_once(
+                    str(state.get("user_id") or ""), message)
+            else:
+                from ..shop import guide
+                result = guide.guide(message, limit=3)
+                text = str(result.get("reply") or "")
         except Exception as exc:  # noqa: BLE001 - 连模板都失败时给固定话术
-            text = "这个问题我暂时没能查到可靠依据，请换个说法，或转人工客服继续处理。"
             state["verify_note"] = f"fallback 失败：{type(exc).__name__}"
+        if not text:
+            text = "这个问题我暂时没能查到可靠依据，请换个说法，或转人工客服继续处理。"
         return {"answer": text, "degraded": True, "direct_answer": True}
 
     # 转人工没有独立节点：红线在图外的 runtime._guard 拦下（连 router 都不跑），

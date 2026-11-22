@@ -246,6 +246,12 @@ def create_app() -> FastAPI:
 
     @app.post("/api/ask")
     def ask_api(body: AskIn) -> dict:
+        """知识库问答入口（参数查询 / 对比 / 文档问答）。
+
+        已废弃：对话入口已统一到 ``/api/shop/agent``。本接口只作旧前端页面、
+        回归脚本与排查演示兼容保留；执行器（SQL / 检索）仍是 Agent 与
+        商城共用的零件，不要在这里新增编排逻辑。
+        """
         from .pipeline import ask
         t0 = time.time()
         try:

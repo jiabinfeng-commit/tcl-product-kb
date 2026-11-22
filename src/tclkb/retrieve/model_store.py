@@ -25,7 +25,7 @@ import numpy as np
 from ..config.loader import load_settings
 from ..retrieve.bm25 import BM25Index
 from ..retrieve.chunker import Chunk
-from ..retrieve.embedding import CloudEmbedding, file_sha256, is_loopback
+from ..retrieve.embedding import CloudEmbedding, file_sha256, is_private_endpoint
 from ..retrieve.tokens import estimate_tokens
 from ..retrieve.hybrid import HybridIndex, PREPROCESSING, SCHEMA_VERSION, corpus_checksum, passage_text
 
@@ -151,9 +151,9 @@ class ModelStore:
 
     def _config(self, profile):
         # provider 必须由地址推出来，不能写死 'cloud'：
-        # 表里没有 provider 列，而 loopback 地址按定义就是本机服务。
+        # 表里没有 provider 列，而 loopback / 容器内网地址按定义就是自建服务。
         # 写死会让本地档案被当成云端，从而强制要求 HTTPS 和密钥。
-        provider = 'local' if is_loopback(profile['base_url']) else 'cloud'
+        provider = 'local' if is_private_endpoint(profile['base_url']) else 'cloud'
         return SimpleNamespace(provider=provider, name=profile['name'], dimensions=profile['dimensions'],
                                base_url=profile['base_url'], api_key_env=profile['api_key_env'],
                                batch_size=profile['batch_size'], timeout=profile['timeout'])
@@ -165,11 +165,11 @@ class ModelStore:
                     batch_size=20, timeout=60):
         base_url = (base_url or load_settings().models.embedding.base_url).rstrip('/')
         url = urlsplit(base_url)
-        local = is_loopback(base_url)
+        local = is_private_endpoint(base_url)
         allowed_schemes = ('http', 'https') if local else ('https',)
         if (url.scheme not in allowed_schemes or not url.hostname or url.username or url.password
                 or url.query or url.fragment or len(base_url) > 500):
-            raise ValueError('模型地址必须是 HTTPS（仅 loopback 可为 HTTP），且不得带凭据或查询参数')
+            raise ValueError('模型地址必须是 HTTPS（仅本机/容器内网可为 HTTP），且不得带凭据或查询参数')
         if not isinstance(name, str) or not name.strip() or len(name) > 200 or re.search(r'[\r\n\x00]', name):
             raise ValueError('模型名称无效')
         # 本地服务不校验凭据，允许留空；云端必须给出合法的环境变量名。

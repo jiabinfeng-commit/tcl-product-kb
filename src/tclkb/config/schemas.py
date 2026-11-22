@@ -16,11 +16,39 @@
 
 from __future__ import annotations
 
+import re
 from enum import Enum
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+# ============================================================
+# 本地模型地址判定
+# ============================================================
+
+# 单标签主机名：不含点，公网 DNS 无法解析，只可能来自本机 / 容器网络 / 局域网。
+_SINGLE_LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+
+
+def is_private_model_host(hostname: str | None) -> bool:
+    """模型服务地址是否只能从本机或容器内网访问。
+
+    允许两类：
+      1. loopback：127.0.0.1 / localhost / ::1
+      2. 单标签主机名：Docker Compose 服务名、K8s Service 名（如 ollama、db）
+
+    为什么不只允许 loopback：容器里 Ollama 只能通过 compose 服务名访问，
+    写成 127.0.0.1 会指向应用容器自己。单标签名无法从公网 DNS 解析，
+    明文 HTTP 的风险与 loopback 等价；公网地址与局域网 IP 仍强制 HTTPS。
+    """
+    if not hostname:
+        return False
+    host = hostname.strip("[]").lower()
+    if host in {"127.0.0.1", "localhost", "::1"}:
+        return True
+    return bool(_SINGLE_LABEL.fullmatch(host))
 
 
 # ============================================================
@@ -302,12 +330,14 @@ class ModelConfig(BaseModel):
                                           or not self.base_url.startswith("https://")):
             raise ValueError("云模型需配置 name、HTTPS base_url 与 api_key_env")
         if self.provider == "local":
-            # 放行 loopback 的明文 HTTP 是为了不强迫本地开发给 Ollama 配 TLS；
-            # 但任何非本机地址都不能借这个口子绕过 HTTPS。
+            # 放行本机/容器内网的明文 HTTP，是为了不强迫给 Ollama 配 TLS；
+            # 但公网地址不能借这个口子绕过 HTTPS。
             if not self.name:
                 raise ValueError("本地模型需配置 name")
-            if urlsplit(self.base_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
-                raise ValueError("本地模型 base_url 必须指向 127.0.0.1 / localhost / ::1")
+            if not is_private_model_host(urlsplit(self.base_url).hostname):
+                raise ValueError(
+                    "本地模型 base_url 必须指向 loopback、容器内服务名或私有网段"
+                )
         return self
 
 

@@ -14,10 +14,11 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ..config.schemas import is_private_model_host
+
 QUERY_PREPROCESSING = "plain_query_v1"
 
-# 只有这三个主机名算「不出本机」。用白名单而不是判断私有网段：
-# 192.168.x.x 之类仍可能是别人的机器，不该享受免 HTTPS 的待遇。
+# 只有这三个主机名算「不出本机」。
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -25,6 +26,19 @@ def is_loopback(url: str) -> bool:
     """地址是否指向本机。用于决定能否跳过 HTTPS 与豁免密钥。"""
     try:
         return urlsplit(url).hostname in LOOPBACK_HOSTS
+    except ValueError:
+        return False
+
+
+def is_private_endpoint(url: str) -> bool:
+    """地址是否只能从本机/容器内网访问（含 loopback、compose 服务名、私有网段）。
+
+    容器部署时 Ollama 的主机名是 compose 服务名（如 `ollama`），既不是
+    loopback 也不是局域网 IP；但公网 DNS 解析不了这类单标签名，和 loopback
+    一样不存在传输风险。公网地址依旧强制 HTTPS。
+    """
+    try:
+        return is_private_model_host(urlsplit(url).hostname)
     except ValueError:
         return False
 
@@ -71,12 +85,15 @@ class CloudEmbedding:
         self.provider = config.provider
         self.model_id = config.name
         self.base_url = config.base_url.rstrip("/")
-        # HTTPS 是默认要求。唯一例外：provider=local 且地址是 loopback —
-        # 这种情况下流量根本不离开本机，明文没有传输风险。
+        # HTTPS 是默认要求。唯一例外：provider=local 且地址在本机/容器内网 —
+        # 这种情况下流量不出宿主机，明文没有传输风险。
         scheme = urlsplit(self.base_url).scheme
         if scheme != "https" and not (scheme == "http" and self.provider == "local"
-                                      and is_loopback(self.base_url)):
-            raise ValueError("embedding base_url 必须使用 HTTPS；仅 provider: local 允许 loopback 上的 HTTP")
+                                      and is_private_endpoint(self.base_url)):
+            raise ValueError(
+                "embedding base_url 必须使用 HTTPS；仅 provider: local "
+                "允许 loopback / 容器内网上的 HTTP"
+            )
         self.dimension = config.dimensions
         self.batch_size = config.batch_size
         self.timeout = config.timeout

@@ -1,0 +1,15 @@
+# 构建上下文只保留源码与配置；数据、依赖与产物一律不进入镜像构建上下文。
+.git
+.idea
+.DS_Store
+**/__pycache__
+**/*.pyc
+.venv*
+frontend/node_modules
+frontend/dist
+data
+deploy/milvus/volumes
+deploy/.env
+docs/assets/p10
+*.tar
+*.tar.gz

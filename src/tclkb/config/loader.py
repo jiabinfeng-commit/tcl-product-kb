@@ -35,6 +35,45 @@ class ConfigError(Exception):
 
 
 # ============================================================
+# 环境变量覆盖
+# ============================================================
+
+# 容器化部署时 settings.yaml 是同一份，但数据库主机名、模型服务地址随环境变化。
+# 这里只允许覆盖「地址类」字段，其余配置仍以 YAML 为准，避免出现两套真相源。
+# 覆盖在第一次 load_settings() 时生效（函数有 lru_cache，改环境变量需重启进程）。
+_ENV_OVERRIDES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("storage", "postgres", "host"), "TCLKB_PG_HOST"),
+    (("storage", "postgres", "port"), "TCLKB_PG_PORT"),
+    (("storage", "postgres", "database"), "TCLKB_PG_DATABASE"),
+    (("storage", "postgres", "user"), "TCLKB_PG_USER"),
+    (("models", "embedding", "provider"), "TCLKB_EMBEDDING_PROVIDER"),
+    (("models", "embedding", "name"), "TCLKB_EMBEDDING_MODEL"),
+    (("models", "embedding", "base_url"), "TCLKB_EMBEDDING_BASE_URL"),
+    (("models", "generator", "name"), "TCLKB_GENERATOR_MODEL"),
+    (("models", "generator", "base_url"), "TCLKB_GENERATOR_BASE_URL"),
+)
+
+
+def _apply_env_overrides(raw: dict) -> None:
+    """把环境变量按 _ENV_OVERRIDES 写进配置字典（原地修改）。
+
+    只处理非空值：容器里没设置某个变量时，继续用 YAML 里的默认值。
+    """
+    for keys, env_name in _ENV_OVERRIDES:
+        value = os.environ.get(env_name)
+        if value is None or value == "":
+            continue
+        node = raw
+        for key in keys[:-1]:
+            child = node.get(key)
+            if not isinstance(child, dict):
+                child = {}
+                node[key] = child
+            node = child
+        node[keys[-1]] = value
+
+
+# ============================================================
 # 全局设置
 # ============================================================
 
@@ -53,6 +92,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
     if not p.exists():
         raise ConfigError(f"找不到全局配置: {p}")
     raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    _apply_env_overrides(raw)
     try:
         return Settings(**raw)
     except ValidationError as e:

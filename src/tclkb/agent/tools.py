@@ -25,7 +25,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel, Field
 
-from ..shop import store
+from ..shop import relevance, store
 from ..shop import toolkit as shop_toolkit
 
 # 品类中文别名 → 品类 id。配置里的品类名是权威来源，这里只做兜底映射，
@@ -470,16 +470,68 @@ def compare_products(args: CompareProductsArgs) -> str:
     return _call("compare_products", {"product_ids": ids[:4]})
 
 
-def search_docs(args: SearchDocsArgs) -> str:
+def _gate_service_docs(text: str, query: str) -> str:
+    """对 service 域的检索结果应用排障闸门，必要时重建信封。
+
+    为什么在工具层做而不是改 ``knowledge.search_docs``：后者同时服务旧导购
+    工具层、商城知识检索接口和 MCP 客户端，改语义会波及三条已冻结的路径；
+    这里只影响 Agent 的 service 域，回归面可控。
+
+    闸门规则见 ``relevance.filter_sources``：分数门槛始终生效，排障内容过滤
+    只在 query 本身带故障信号时启用。全被筛掉时把信封改成 not_found，
+    否则模型拿到空列表仍可能编答案。
+
+    参数：
+        text    ``_call`` 返回的信封 JSON 文本；
+        query   模型生成的检索词，用于判断是否启用排障过滤。
+
+    返回：原文本（没有片段被筛掉）或重建后的信封 JSON。
+    """
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError):
+        # 信封格式异常时不要假装过滤过：原样返回，让上报错留给上层。
+        return text
+    data = payload.get("data") or {}
+    sources = data.get("sources") or []
+    kept = relevance.filter_sources(sources, query)
+    if len(kept) == len(sources):
+        return text
+    data["sources"] = kept
+    data["total"] = len(kept)
+    data["refused"] = not kept
+    payload["data"] = data
+    if kept:
+        # 证据必须与保留的片段一致，否则 verify 会拿被筛掉的页面当出处。
+        payload["evidence"] = _evidence_for("search_docs", data)
+    else:
+        payload["ok"] = False
+        payload["evidence"] = []
+        payload["error"] = {
+            "code": "not_found",
+            "message": "检索到的片段与故障描述无关，资料里没有可用的排障原文",
+        }
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def search_docs(args: SearchDocsArgs,
+                state: Annotated[dict, InjectedState] | None = None) -> str:
     """在产品说明书里检索故障、操作、保养等原文；返回片段、文档名、页码与链接。
 
     什么时候该用：问「怎么除霜」「E3 报错什么意思」这类操作/故障问题。
     什么时候不该用：问价格、库存、选型（那些用商品工具）；
     涉及拆机、电路、制冷剂、燃气的操作必须转人工，不要检索后照抄。
+
+    ``state`` 只用于判断当前域，不进入给模型看的 schema：service 域会再过
+    一道排障闸门，guide 域保持裸检索（导购问的是商品/操作，不需要排障过滤）。
+    离线直接调用时不传 state，等同 guide 行为。
     """
-    return _call("search_docs", {"query": args.query,
+    text = _call("search_docs", {"query": args.query,
                                  "category_id": normalize_category(args.category_id) if args.category_id else "",
                                  "top_k": args.top_k})
+    if (state or {}).get("domain") != "service":
+        return text
+    return _gate_service_docs(text, args.query)
 
 
 def ask_user(args: AskUserArgs, state: Annotated[dict, InjectedState]) -> str:
@@ -806,6 +858,16 @@ def build_tools() -> list[StructuredTool]:
     最后是两个交互工具。each tool 的 description 都写清「什么时候不该用」，
     这是降低选错工具率最有效的一条（docs/31 §16）。
     """
+    def search_docs_tool(query: str, category_id: str = "", top_k: int = 3,
+                         state: Annotated[dict, InjectedState] = None) -> str:
+        """带域感知的说明书检索：签名里显式写 state，ToolNode 才会注入。
+
+        不能用 ``_adapt`` 包装：它只接收 args 模型，会把 InjectedState 挡掉，
+        导致 service 域的排障闸门永远不生效。
+        """
+        return search_docs(
+            SearchDocsArgs(query=query, category_id=category_id, top_k=top_k), state)
+
     def select_candidate_tool(index: int, state: Annotated[dict, InjectedState]) -> str:
         """带状态的工具：签名必须显式写出 index 与 state，InjectedState 才会被识别。"""
         return select_candidate(SelectCandidateArgs(index=index), state)
@@ -889,7 +951,7 @@ def build_tools() -> list[StructuredTool]:
                          "只在已经确定要比哪几个型号时用，不要用它来找商品。"),
             args_schema=CompareProductsArgs),
         StructuredTool.from_function(
-            _adapt(SearchDocsArgs, search_docs), name="search_docs",
+            search_docs_tool, name="search_docs",
             description=("检索产品说明书原文（故障、操作、保养），返回片段与页码。"
                          "价格/库存/选型问题不要用它。"),
             args_schema=SearchDocsArgs),

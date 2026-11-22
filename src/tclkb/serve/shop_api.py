@@ -169,6 +169,9 @@ class PayIn(BaseModel):
 def guide_api(body: GuideIn) -> dict:
     """自然语言导购：解析需求 → 选候选 → 装配证据 → 生成带出处的回复。
 
+    已废弃：前端入口已统一到 ``/api/shop/agent``（Agent 的 guide 域）。
+    本接口只作深链、旧回归脚本与演示兼容保留，只修 bug，不再新增功能。
+
     extractor=llm 时先走模型抽取，任何失败自动退回规则，响应里的
     extractor 字段会标明实际来源，便于前端与评测核对。
     """
@@ -177,7 +180,11 @@ def guide_api(body: GuideIn) -> dict:
 
 @router.post("/knowledge")
 def knowledge_api(body: KnowledgeIn) -> dict:
-    """说明书原文检索：只返回片段与出处，零命中时 sources 为空、由前端提示换个说法。"""
+    """说明书原文检索：只返回片段与出处，零命中时 sources 为空、由前端提示换个说法。
+
+    已废弃：检索能力已通过 Agent 的 ``search_docs`` 工具暴露，本接口只作
+    页面调试与旧脚本兼容保留，不再新增功能。
+    """
     sources = knowledge.search_docs(body.query, body.category_id, body.top_k)
     return {"query": body.query, "sources": sources, "total": len(sources),
             "notice": "原文检索，未做生成式改写"}
@@ -205,6 +212,9 @@ class SessionMessageIn(BaseModel):
 def create_session_api(user_id: str = Depends(current_user_id)) -> dict:
     """新建导购会话，返回 session_id、初始状态与欢迎语。
 
+    已废弃：多轮导购已由 Agent 的会话（``/api/shop/agent`` + checkpointer）取代，
+    本接口只作深链与旧回归脚本兼容保留。
+
     身份来自 Bearer 令牌；离线脚本不带令牌时沿用 X-Demo-User 演示身份。
     """
     return session.create_session(user_id=user_id)
@@ -223,6 +233,9 @@ def get_session_api(session_id: str, user_id: str = Depends(current_user_id)) ->
 def session_message_api(session_id: str, body: SessionMessageIn,
                         user_id: str = Depends(current_user_id)) -> dict:
     """推进一轮多轮导购：继承上一轮约束 → 筛选/检索 → 结构化追问。
+
+    已废弃：编排已由 Agent 的 ``plan_guide`` 循环取代，本接口只作深链与
+    旧回归脚本兼容保留，不再新增功能。
 
     message 为空时 Pydantic 直接 422；会话不存在或不属于当前身份 404；
     未知抽取器 400。
@@ -403,7 +416,12 @@ def route_api(q: str = Query(..., min_length=1, max_length=500)) -> dict:
 
 @router.post("/aftersales/sessions", status_code=201)
 def aftersales_create_api(user_id: str = Depends(current_user_id)) -> dict:
-    """新建售后会话：返回 session_id、欢迎语与名下设备。"""
+    """新建售后会话：返回 session_id、欢迎语与名下设备。
+
+    已废弃：售后入口已统一到 ``/api/shop/agent``（service 域）。本接口保留
+    为确定性排障的兼容入口，同时作为 Agent ``fallback`` 节点的降级实现参照；
+    只修 bug，不再新增功能。
+    """
     return aftersales.create_session(user_id)
 
 
@@ -421,6 +439,10 @@ def aftersales_session_api(session_id: str,
 def aftersales_message_api(session_id: str, body: AftersalesMessageIn,
                            user_id: str = Depends(current_user_id)) -> dict:
     """推进一轮售后对话。
+
+    已废弃：售后入口已统一到 ``/api/shop/agent``（service 域）。本接口保留
+    为确定性排障的兼容入口，同时作为 Agent ``fallback`` 节点的降级实现参照；
+    只修 bug，不再新增功能。
 
     执行顺序固定：红线 → 设备确认 → 检索排障 → 报修草稿。
     红线命中时不会返回任何步骤或出处，也不会写 svc_order；

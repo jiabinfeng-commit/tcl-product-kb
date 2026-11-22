@@ -27,6 +27,18 @@ from datetime import datetime, timezone
 
 from ..storage import pg
 from . import crm, knowledge, narrative, session
+# 检索相关性判定与排障内容过滤放在 relevance.py：Agent 的 service 域
+# 也要用同一套闸门，而 knowledge 不能反过来导入 aftersales（会循环）。
+from .relevance import (
+    MIN_RELEVANCE_SCORE,
+    SYMPTOM_MARKERS,
+    SYMPTOM_SYNONYMS,
+    expand_symptom,
+    has_fault_signal,
+    looks_like_troubleshooting,
+    source_key,
+    source_text,
+)
 
 # 售后会话状态版本：字段变化时升版本并按版本读时迁移。
 STATE_VERSION = 1
@@ -62,53 +74,8 @@ STEP_MARKERS = (
     "拔下", "重新", "避免", "保持", "等待", "清洗", "擦拭",
 )
 
-# 常见口语现象 → 说明书写法。只用于检索召回，不参与答案生成；
-# 每个词都来自实际检索测试（「异响」说明书写作「噪音/声音」）。
-SYMPTOM_SYNONYMS: dict[str, tuple[str, ...]] = {
-    "异响": ("噪音", "声音"),
-    "噪音": ("声音大", "异响"),
-    "声音": ("噪音", "异响"),
-    "黑屏": ("无图像", "无画面"),
-    "不制冷": ("不冷", "制冷"),
-    "不制热": ("不热", "制热"),
-    "不排水": ("排水", "排水过慢"),
-    "不脱水": ("脱水",),
-    "结霜": ("霜", "除霜"),
-    "漏水": ("排水",),
-    "不开机": ("无法开机", "电源"),
-    "开不了机": ("无法开机", "电源"),
-    "打不开": ("无法打开", "电源"),
-}
-
-# 检索相关度门槛（RRF 融合分）：低于它的片段视为「资料里没有」。
-# 现在的混合检索用倒数排名融合（RRF，k=60）：单路命中第 1 名约 0.0164，
-# 两路同时命中的第 1 名约 0.0328。门槛取 0.015 表示「至少进过一路的前几名」；
-# 更细的相关性由检索层自己的余弦门槛（min_similarity / min_query_similarity）
-# 负责，这里只挡住「两路都排在很后面」的弱命中。
-# 索引/语料变化后需要重新校准；宁可拒答，也不拿无关段落当排障依据。
-MIN_RELEVANCE_SCORE = 0.015
-
-# 排障段落标记：说明书里「故障分析及排除」「代码释义」「请联系维修」这类
-# 段落才有排障价值。营销页、功能说明页同样可能高分命中现象词
-# （实测「播放音乐」能拿 28.9 分），所以只靠分数门槛不够，还要再做一次
-# 词面判断。通过条件二选一：
-#   ① 含故障/排除/维修类词（排障段落）；
-#   ② 同时含现象词和「出问题」类词（如「不正确的水平调节会导致较高的噪音」）。
-# 只有现象词的片段多半是卖点宣传（「洗涤噪音低至56dB」），一律丢弃。
-FAULT_MARKERS = (
-    "故障", "排除", "处理", "维修", "检查", "异常", "报警", "代码",
-    "无法", "不能", "失灵", "不工作", "没反应",
-)
-# 现象词：说明书写「噪音」「不排水」，用户说「异响」「排水慢」。
-SYMPTOM_MARKERS = (
-    "噪音", "声音", "异响", "震动", "抖动", "漏水", "排水", "脱水",
-    "不制冷", "不冷", "不制热", "不热", "结霜", "黑屏", "无图像", "无画面",
-    "无伴音", "不开机", "无彩色", "重影", "干扰",
-)
-# 「出问题」类词：判断片段是否在描述不良现象，而不是在夸产品。
-TROUBLE_MARKERS = (
-    "导致", "现象", "问题", "不正确", "错误", "过高", "较大", "过大", "不当",
-)
+# 检索相关度门槛、现象同义词与排障段落标记都放在 relevance.py；
+# 本模块只保留售后流程自己的判定词表。
 
 # 只说了「出问题了」而不说具体现象的表达。这类话检索不到排障段落，
 # 先追问具体现象，避免拿安全须知之类的内容冒充排障步骤。
@@ -305,21 +272,6 @@ def _fault_code_rows(symptom: str, category_id: str) -> list[dict]:
     return found
 
 
-def _expand_symptom(symptom: str) -> str:
-    """把口语现象补上说明书写法；命中才追加，且每个同义词只加一次。
-
-    例：「洗衣机有异响」→「洗衣机有异响 噪音 声音」。
-    这不是改写用户问题，只是扩充检索词，回复里仍然引用原文。
-    """
-    extra: list[str] = []
-    for word, synonyms in SYMPTOM_SYNONYMS.items():
-        if word and word in symptom:
-            for synonym in synonyms:
-                if synonym not in extra:
-                    extra.append(synonym)
-    return " ".join([symptom, *extra]).strip()
-
-
 def _is_vague_symptom(text: str) -> bool:
     """判断这句话是不是「只说出问题、没说现象」。
 
@@ -333,54 +285,6 @@ def _is_vague_symptom(text: str) -> bool:
         return False
     specific = set(SYMPTOM_SYNONYMS) | set(SYMPTOM_MARKERS)
     return not any(word in text for word in specific)
-
-
-def _looks_like_troubleshooting(text: str) -> bool:
-    """判断片段是不是排障内容（见 FAULT_MARKERS 注释里的两条规则）。
-
-    只做词面判断，不理解语义；宁可漏掉一段真排障，也不把卖点页当步骤源。
-    """
-    if any(word in text for word in FAULT_MARKERS):
-        return True
-    return (any(word in text for word in SYMPTOM_MARKERS)
-            and any(word in text for word in TROUBLE_MARKERS))
-
-
-def _source_text(source: dict) -> str:
-    """取出片段正文；知识检索返回的字段名在不同版本里叫 text 或 content。"""
-    return str(source.get("text") or source.get("content") or "")
-
-
-def _source_key(source: dict) -> str:
-    """去重键：文档 id + 正文前 80 字，避免同一段被不同查询重复收进候选池。"""
-    return f"{source.get('doc_id') or source.get('document_id') or ''}|" \
-           f"{_source_text(source)[:80]}"
-
-
-def _has_fault_signal(symptom: str) -> bool:
-    """判断用户这句话里有没有「故障/异常」信号。
-
-    售后排障只处理机器出问题的描述。像「播放音乐」这种功能请求本身不是故障，
-    但说明书里恰好有大量音乐播放章节，检索引擎会照常给出高分片段；
-    如果只靠词面过滤，就会把功能说明当成排障步骤。因此先要求原句含有
-    至少一个故障信号（具体现象词、故障词，或「不/没」类否定），
-    没有信号就直接返回空结果，由上层拒答。
-    """
-    text = (symptom or "").strip()
-    if not text:
-        return False
-    # 带字母数字的代码（E3、F21）本身就是可查的故障现象。
-    if re.search(r"[A-Za-z]\d", text):
-        return True
-    if any(word in text for word in SYMPTOM_SYNONYMS):
-        return True
-    if any(word in text for word in SYMPTOM_MARKERS):
-        return True
-    if any(word in text for word in FAULT_MARKERS):
-        return True
-    # 中文故障描述常以「不…」「没…」开头（不制冷/没反应）；单字只作兜底，
-    # 放在最后，避免把「播放音乐」这类功能请求误判成故障。
-    return any(word in text for word in ("不", "没"))
 
 
 def _search_sources(model: str, symptom: str, category_id: str) -> list[dict]:
@@ -399,9 +303,9 @@ def _search_sources(model: str, symptom: str, category_id: str) -> list[dict]:
     命中营销页，而排障内容在另一条查询里；合并后按分数排序才能挑对。
     全部被过滤时返回 []，由上层拒答，不用常识补答。
     """
-    if not _has_fault_signal(symptom):
+    if not has_fault_signal(symptom):
         return []
-    expanded = _expand_symptom(symptom)
+    expanded = expand_symptom(symptom)
     # 实测：说明书排障段落标题多是「故障处理」，带上这两个词更准；
     # 型号 + 现象反而容易命中前言里的通用安全提示。
     attempts = [f"{expanded} 故障 处理".strip(), expanded.strip(),
@@ -413,9 +317,9 @@ def _search_sources(model: str, symptom: str, category_id: str) -> list[dict]:
         for source in knowledge.search_docs(query, category_id, top_k=3):
             if float(source.get("score") or 0) < MIN_RELEVANCE_SCORE:
                 continue
-            if not _looks_like_troubleshooting(_source_text(source)):
+            if not looks_like_troubleshooting(source_text(source)):
                 continue
-            key = _source_key(source)
+            key = source_key(source)
             kept = pool.get(key)
             if kept is None or float(source.get("score") or 0) > float(kept.get("score") or 0):
                 pool[key] = source
@@ -442,7 +346,12 @@ def _is_step_line(line: str) -> bool:
         ② 短句里明确要求用户操作（含「请」「检查」「确认」），
            且不是故障代码表碎片（含「故障」或「请联系维修」的整行多半是
            「X 故障 请联系维修」的表格拼接，截出来没有意义）。
+
+    先用追 narrative 的非操作句表挡一道：说明书里的「更多帮助请拨打热线」
+    同时含「请」和「更多帮助」，只靠形式判断会被当成可执行步骤。
     """
+    if any(word in line for word in narrative.NON_STEP_WORDS):
+        return False
     if any(line.startswith(marker) for marker in STEP_MARKERS):
         return True
     if len(line) > 40 or "故障" in line or "请联系维修" in line:
@@ -569,6 +478,65 @@ def create_session(user_id: str) -> dict:
     created["stage"] = "need_device"
     created["devices"] = devices
     return created
+
+
+def troubleshoot_once(user_id: str, message: str) -> str:
+    """模型不可用时的无状态排障兜底，供 Agent 的 ``fallback`` 节点调用。
+
+    与 ``handle_message`` 的区别：
+        · 不读会话、不写会话、不推进 stage —— fallback 是图内一次性的收尾，
+          没有「下一轮」可以继承阶段；
+        · 不生成报修草稿、不写工单；需要报修时只给用户指路。
+
+    执行顺序与确定性流程一致，保证两条路径给出同样的事实：
+        识别型号 → 含糊现象先追问 → 检索原文 → 切步骤（每步带出处）。
+
+    参数：
+        user_id  当前身份，型号缺失时用来列出名下设备；
+        message  用户本轮原话。
+
+    返回：
+        可直接发给用户的正文。任何一步查不到都返回明确话术，不用常识补答。
+    """
+    message = (message or "").strip()
+    if not message:
+        return "这个问题我暂时没能查到可靠依据，请换个说法，或转人工客服继续处理。"
+
+    # 型号识别要查产品表；沿用售后流程的超时设置，不占住连接。
+    with pg.connect() as conn, conn.cursor() as cur:
+        apply_timeout(cur)
+        matched = _match_model(cur, message)
+
+    if not matched:
+        # 没有型号就没有检索入口；列出名下设备让用户选，比凭空猜型号安全。
+        return _device_prompt(crm.devices(user_id))
+
+    model = matched["model"]
+    # 剥掉话里的型号再检索，避免「型号 型号 现象」的重复查询。
+    symptom = re.sub(re.escape(model), "", message, flags=re.IGNORECASE)
+    symptom = symptom.strip(" ，,。.、") or ""
+
+    if not symptom or _is_vague_symptom(symptom):
+        return (f"型号已确认：{model}。具体是什么现象？"
+                "例如「黑屏」「不制冷」「不排水」「有异响」。")
+
+    sources = _search_sources(model, symptom, matched["category_id"])
+    # 只采用识别为祈使句的步骤（kind=instruction）。全文摘录（kind=excerpt）
+    # 在完整售后会话里会配免责提示，但降级路径没有那一层上下文，
+    # 营销页整段文案会直接被当成操作步骤，所以这里宁可不给。
+    steps = [step for step in _steps_from_sources(sources)
+             if step.get("kind") == "instruction"]
+    if not steps:
+        return (f"说明书里没有检索到和「{symptom}」直接相关的可执行步骤，我不会用常识补答。"
+                "可以换个说法描述现象，或回复「报修」由工程师判断。")
+
+    lines = [f"型号 {model}，以下步骤来自说明书原文（系统降级回答，未经过模型改写）："]
+    for step in steps:
+        page = f"第 {step['source']['page']} 页" if step["source"].get("page") else "页码未标注"
+        lines.append(
+            f"{step['index']}. {step['text']}"
+            f"（《{step['source'].get('doc_title') or '产品资料'}》{page}）")
+    return "\n".join(lines)
 
 
 def get_session(session_id: str, user_id: str) -> dict | None:

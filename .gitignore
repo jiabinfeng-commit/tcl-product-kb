@@ -77,6 +77,11 @@ Thumbs.db
 # ---------- 密钥与凭据（务必不要提交）----------
 .env
 *.pem
+
+# ---------- 容器部署 ----------
+# Milvus 的数据卷是二进制库文件，不能入库
+deploy/milvus/volumes/
+deploy/milvus/volumes/**
 *.key
 secrets.yaml
 
