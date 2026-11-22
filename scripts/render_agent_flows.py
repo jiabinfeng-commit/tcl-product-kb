@@ -121,23 +121,28 @@ def main() -> int:
     # ---------- 顶部：总控图（总线式布线路，避免斜线交叉） ----------
     spine_start = "用户消息（SSE）"
     spine_router = "router · 域判定 guide / service / order / chat"
+    # 第四列只有 plan、没有 tools：chat 域在 DOMAIN_TOOL_NAMES 里是空工具组，
+    # 编译器不会生成 tools_chat 节点，plan_chat 判断完直接进 compose。
     domains = [
         ("plan_guide", "tools_guide"),
         ("plan_service", "tools_service"),
         ("plan_order", "tools_order"),
-        ("plan_chat（无工具）", "direct · 直接回答 → END"),
+        ("plan_chat（无工具）", None),
     ]
     compose_label = "compose · 组织语言（带引用）"
     verify_label = "verify · 证据闭包校验"
     tails = ["fallback · 确定性降级", "END"]
     gate = ["confirm · 等用户确认", "commit · 落库（订单/工单）"]
 
-    dom_labels = [d[1] for d in domains]
+    dom_labels = [d[1] for d in domains if d[1]]
     dom_row_w = row_width(dom_labels, 11)
+    # plan 行有 4 个节点（含无工具的 chat），tools 行只剩 3 个；
+    # 左侧区域宽度必须按更宽的 plan 行算，否则 plan_chat 会顶出画布。
+    plan_row_w_est = row_width([d[0] for d in domains], 11)
     gate_w = 236
     left_w = max(row_width([spine_start]), row_width([spine_router]),
                  row_width([compose_label]), row_width([verify_label]),
-                 dom_row_w, row_width(tails, 11))
+                 dom_row_w, plan_row_w_est, row_width(tails, 11))
     total_w = MARGIN * 2 + left_w + 60 + gate_w
     cv.w = total_w
 
@@ -177,19 +182,20 @@ def main() -> int:
     y += NODE_H + GAP - 4
 
     # ③ 领域内工具循环：plan ↔ tools（右侧短回环，标一次步数上限）
-    tool_widths = [tw(d[1], 11) + NODE_PAD * 2 for d in domains]
+    # chat 域没有 tools 节点（label 为 None），这里直接跳过。
+    tool_widths = [tw(d[1], 11) + NODE_PAD * 2 if d[1] else 0.0 for d in domains]
     tools_y = y
     for i, ((_, label), w, pcx) in enumerate(zip(domains, tool_widths, plan_centers)):
-        palette = C_IO if i == 3 else C_TOOL
-        cv.node(pcx - w / 2, tools_y, w, label, palette, size=11)
-        if i < 3:
-            loop_x = pcx + w / 2 + 9
-            cv.add(f'<line x1="{loop_x:.1f}" y1="{tools_y + NODE_H / 2:.1f}" '
-                   f'x2="{loop_x:.1f}" y2="{plan_y + NODE_H / 2:.1f}" stroke="#8fbf94" '
-                   'stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#a)"/>')
+        if not label:
+            continue
+        cv.node(pcx - w / 2, tools_y, w, label, C_TOOL, size=11)
+        loop_x = pcx + w / 2 + 9
+        cv.add(f'<line x1="{loop_x:.1f}" y1="{tools_y + NODE_H / 2:.1f}" '
+               f'x2="{loop_x:.1f}" y2="{plan_y + NODE_H / 2:.1f}" stroke="#8fbf94" '
+               'stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#a)"/>')
     y += NODE_H + GAP + 6
 
-    # ④ 三个业务域汇聚到 compose；chat 已直接终结
+    # ④ 三个有工具的域汇聚到 compose；chat 没有 tools，从 plan_chat 直接下来。
     compose_w = tw(compose_label, 12) + NODE_PAD * 2
     cv.node(cx - compose_w / 2, y, compose_w, compose_label, C_MAIN)
     merge_bus = tools_y + NODE_H + 14
@@ -199,15 +205,34 @@ def main() -> int:
            f'y2="{merge_bus:.1f}" stroke="#4a5568" stroke-width="1.4"/>')
     cv.arrow(cx, merge_bus, cx, y - 4)
     compose_y = y
+    # plan_chat 的整条路径：chat 域永远没有 tool_calls，判断完直接进 compose。
+    # 先下到 plan 行与 tools 行之间的空隙，再左折到中轴，沿中轴并入汇聚总线；
+    # 这样它的竖线不会横穿 tools → direct 的水平引线。
+    chat_x = plan_centers[3]
+    gap_y = plan_y + NODE_H + 10
+    cv.add(f'<polyline points="{chat_x:.1f},{plan_y + NODE_H:.1f} '
+           f'{chat_x:.1f},{gap_y:.1f} {cx:.1f},{gap_y:.1f} {cx:.1f},{merge_bus:.1f}" '
+           'fill="none" stroke="#4a5568" stroke-width="1.4"/>')
+    # 标签贴在最右一列的空白处，避免压住 tools_order 的框和 "无 tool_calls" 文案。
+    cv.add(text(chat_x + 8, plan_y + NODE_H + 16, "无工具 → compose", 9.5, C_NOTE,
+                anchor="start"))
+    cv.add(text(cx + 10, compose_y - 10, "无 tool_calls", 9.5, C_NOTE, anchor="start"))
     y += NODE_H + GAP
 
     # ⑤ verify
     verify_w = tw(verify_label, 12) + NODE_PAD * 2
     cv.node(cx - verify_w / 2, y, verify_w, verify_label, C_MAIN)
     cv.arrow(cx, compose_y + NODE_H, cx, y - 4)
-    cv.add(text(cx - verify_w / 2 - 10, y + NODE_H / 2 + 1,
-                "校验不过：先重写一次，再失败降级", 9.5, C_NOTE, anchor="end"))
     verify_y = y
+    # verify 有两条出边：第 1 次失败回 compose 重写，第 2 次才进 fallback。
+    # 回边走左侧，避免与右侧「确认后回 compose」共用同一条通道。
+    x_ret = cx - verify_w / 2 - 22
+    cv.add(f'<polyline points="{cx - verify_w / 2:.1f},{verify_y + NODE_H / 2:.1f} '
+           f'{x_ret:.1f},{verify_y + NODE_H / 2:.1f} {x_ret:.1f},{compose_y + NODE_H / 2:.1f} '
+           f'{cx - compose_w / 2 - 2:.1f},{compose_y + NODE_H / 2:.1f}" fill="none" '
+           'stroke="#b04141" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#a)"/>')
+    cv.add(text(x_ret - 6, (verify_y + compose_y) / 2 + NODE_H / 2, "第 1 次失败：重写",
+                9.5, "#b04141", anchor="end"))
     y += NODE_H + GAP + 4
 
     # ⑥ 终态
@@ -217,17 +242,41 @@ def main() -> int:
     for label, w in zip(tails, tails_w):
         cv.node(tx, y, w, label, C_IO, size=11)
         cv.arrow(tx + w / 2, verify_y + NODE_H, tx + w / 2, y - 4)
+        # fallback 是第 2 次失败的去向，END 是校验通过的去向。
+        if label == "END":
+            cv.add(text(tx + w / 2 + 7, (verify_y + NODE_H + y) / 2, "通过", 9, C_NOTE,
+                        anchor="start"))
+        else:
+            cv.add(text(tx + w / 2 - 7, (verify_y + NODE_H + y) / 2, "第 2 次失败", 9, C_NOTE,
+                        anchor="end"))
         tx += w + GAP
     bottom_main = y + NODE_H
 
-    # ⑦ 写操作闸门：compose 右侧的闭环，箭头一律水平/垂直
+    # ⑦ 右侧出口：direct 与 confirm 都来自 tools 节点，不是从 compose 出发。
+    # 代码依据是 route_after_tools：pending_action → confirm；
+    # 最后一个工具是 ask_user / escalate → direct；其余回 plan 继续循环。
     gx = MARGIN + left_w + 60
-    gate_y0 = compose_y - 6
+    row_cy = tools_y + NODE_H / 2
+    cv.node(gx, tools_y, gate_w, "direct · 追问/转人工 → END", C_IO, size=11)
+    gate_y0 = tools_y + NODE_H + GAP
     for i, label in enumerate(gate):
         cv.node(gx, gate_y0 + i * (NODE_H + GAP), gate_w, label, C_GATE, size=11)
-    cv.add(text(gx + gate_w / 2, gate_y0 - 16, "写操作必须过闸门", 10, "#a04545"))
-    cv.arrow(cx + compose_w / 2 + 2, compose_y + NODE_H / 2, gx - 2, compose_y + NODE_H / 2,
-             dashed=True)
+
+    # 最后一个 tools 节点右缘 → 分叉点；分叉后水平进 direct、垂直下折进 confirm。
+    fork_x = gx - 14
+    last_right = plan_centers[2] + tool_widths[2] / 2
+    cv.add(f'<line x1="{last_right:.1f}" y1="{row_cy:.1f}" x2="{fork_x:.1f}" y2="{row_cy:.1f}" '
+           'stroke="#4a5568" stroke-width="1.4"/>')
+    cv.arrow(fork_x, row_cy, gx - 2, row_cy)
+    cv.add(text((last_right + fork_x) / 2, row_cy - 12, "ask_user / escalate", 9.5, C_NOTE))
+    confirm_cy = gate_y0 + NODE_H / 2
+    cv.add(f'<polyline points="{fork_x:.1f},{row_cy:.1f} {fork_x:.1f},{confirm_cy:.1f} '
+           f'{gx - 2:.1f},{confirm_cy:.1f}" fill="none" stroke="#4a5568" stroke-width="1.4" '
+           'marker-end="url(#a)"/>')
+    cv.add(text(fork_x + 6, (row_cy + confirm_cy) / 2, "pending_action", 9.5, C_NOTE, anchor="start"))
+    cv.add(text(gx + gate_w / 2, gate_y0 - 12, "写操作必须过闸门", 10, "#a04545"))
+
+    # confirm → commit；commit → compose（确认后由表达节点把结果说清楚）。
     cv.arrow(gx + gate_w / 2, gate_y0 + NODE_H, gx + gate_w / 2,
              gate_y0 + NODE_H + GAP - 4)
     commit_cy = gate_y0 + NODE_H + GAP + NODE_H / 2
@@ -238,36 +287,42 @@ def main() -> int:
     cv.add(text(ret_x + 6, commit_cy - 10, "确认后回 compose", 9.5, C_NOTE, anchor="start"))
     cv.add(text(gx + gate_w / 2, gate_y0 + 2 * (NODE_H + GAP) + 12,
                 "interrupt + Postgres checkpointer，可断点恢复", 9.5, "#a04545"))
+    # 三个业务域的 tools_* 拓扑同构；右侧出口只画一次，避免三条平行线挤在一起。
+    cv.add(text(gx + gate_w, gate_y0 + 2 * (NODE_H + GAP) + 30,
+                "三个业务域的 tools_* 同构，direct / confirm 出口只画一次", 9.5, C_NOTE,
+                anchor="end"))
 
     # ---------- 下半：四个域的典型路径 ----------
     panels = [
         ("导购域 guide（7 个工具）", [
             ("search_products · 检索候选", C_TOOL),
             ("get_product / compare_products", C_TOOL),
-            ("ask_user · 澄清 / select_candidate 选定", C_TOOL),
+            ("select_candidate · 「第二个」换算", C_TOOL),
+            ("ask_user · 信息不足 → direct", C_IO),
             ("prepare_add_to_cart · 生成加购草稿", C_GATE),
             ("confirm → commit · 用户确认后落库", C_GATE),
         ]),
         ("售后域 service（7 个工具）", [
-            ("search_docs · 政策/说明书检索", C_TOOL),
             ("get_devices · 名下设备", C_TOOL),
             ("check_warranty / select_device · 保修与消歧", C_TOOL),
+            ("search_docs · 说明书检索", C_TOOL),
             ("prepare_ticket · 生成工单草稿", C_GATE),
-            ("escalate_to_human · 转人工（可选）", C_TOOL),
             ("confirm → commit · 确认后建单", C_GATE),
+            ("escalate_to_human · 任意一步可转人工 → direct", C_IO),
         ]),
         ("订单域 order（5 个工具）", [
             ("get_orders · 订单列表", C_TOOL),
             ("get_order · 订单详情", C_TOOL),
             ("get_delivery_estimate · 送达预估", C_TOOL),
-            ("escalate_to_human · 异常升级", C_TOOL),
+            ("escalate_to_human · 异常升级 → direct", C_IO),
             ("answer · 不回写任何业务数据", C_IO),
         ]),
         ("闲聊域 chat（0 个工具）", [
             ("router 判定 chat", C_MAIN),
-            ("direct · 直接回答", C_MAIN),
+            ("plan_chat · 没有工具节点", C_MAIN),
+            ("compose · 组织语言", C_MAIN),
+            ("verify · 证据校验（无事实可引，直接通过）", C_MAIN),
             ("END · 不检索、不写库", C_IO),
-            ("业务问题由 router 转其它域", C_IO),
         ]),
     ]
 
