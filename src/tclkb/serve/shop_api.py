@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from ..shop import (accounts, aftersales, guide, identity, knowledge, leads,
                     order_write, routing, session, store, toolkit)
+from .legacy import require_legacy
 
 router = APIRouter(prefix="/api/shop", tags=["shop"])
 
@@ -165,7 +166,7 @@ class PayIn(BaseModel):
     channel: str | None = Field(None, max_length=20)
 
 
-@router.post("/guide")
+@router.post("/guide", dependencies=[Depends(require_legacy)])
 def guide_api(body: GuideIn) -> dict:
     """自然语言导购：解析需求 → 选候选 → 装配证据 → 生成带出处的回复。
 
@@ -178,7 +179,7 @@ def guide_api(body: GuideIn) -> dict:
     return guide.guide(body.message, limit=body.limit, extractor=body.extractor)
 
 
-@router.post("/knowledge")
+@router.post("/knowledge", dependencies=[Depends(require_legacy)])
 def knowledge_api(body: KnowledgeIn) -> dict:
     """说明书原文检索：只返回片段与出处，零命中时 sources 为空、由前端提示换个说法。
 
@@ -208,7 +209,7 @@ class SessionMessageIn(BaseModel):
     extractor: Literal["rule", "llm"] = "rule"
 
 
-@router.post("/sessions", status_code=201)
+@router.post("/sessions", status_code=201, dependencies=[Depends(require_legacy)])
 def create_session_api(user_id: str = Depends(current_user_id)) -> dict:
     """新建导购会话，返回 session_id、初始状态与欢迎语。
 
@@ -220,7 +221,7 @@ def create_session_api(user_id: str = Depends(current_user_id)) -> dict:
     return session.create_session(user_id=user_id)
 
 
-@router.get("/sessions/{session_id}")
+@router.get("/sessions/{session_id}", dependencies=[Depends(require_legacy)])
 def get_session_api(session_id: str, user_id: str = Depends(current_user_id)) -> dict:
     """读取会话与最近消息；不属于当前身份时同样返回 404，避免泄露存在性。"""
     found = session.get_session(session_id, user_id=user_id)
@@ -229,7 +230,8 @@ def get_session_api(session_id: str, user_id: str = Depends(current_user_id)) ->
     return found
 
 
-@router.post("/sessions/{session_id}/messages")
+@router.post("/sessions/{session_id}/messages",
+             dependencies=[Depends(require_legacy)])
 def session_message_api(session_id: str, body: SessionMessageIn,
                         user_id: str = Depends(current_user_id)) -> dict:
     """推进一轮多轮导购：继承上一轮约束 → 筛选/检索 → 结构化追问。
@@ -408,13 +410,14 @@ class ServiceOrderIn(BaseModel):
     confirmed: bool = False
 
 
-@router.get("/route")
+@router.get("/route", dependencies=[Depends(require_legacy)])
 def route_api(q: str = Query(..., min_length=1, max_length=500)) -> dict:
     """三流分派：shopping / aftersales / qa，供售后入口与排查使用。"""
     return {"query": q, **routing.classify(q)}
 
 
-@router.post("/aftersales/sessions", status_code=201)
+@router.post("/aftersales/sessions", status_code=201,
+             dependencies=[Depends(require_legacy)])
 def aftersales_create_api(user_id: str = Depends(current_user_id)) -> dict:
     """新建售后会话：返回 session_id、欢迎语与名下设备。
 
@@ -425,7 +428,8 @@ def aftersales_create_api(user_id: str = Depends(current_user_id)) -> dict:
     return aftersales.create_session(user_id)
 
 
-@router.get("/aftersales/sessions/{session_id}")
+@router.get("/aftersales/sessions/{session_id}",
+            dependencies=[Depends(require_legacy)])
 def aftersales_session_api(session_id: str,
                            user_id: str = Depends(current_user_id)) -> dict:
     """读取售后会话与最近消息；不属于当前身份返回 404。"""
@@ -435,7 +439,8 @@ def aftersales_session_api(session_id: str,
     return found
 
 
-@router.post("/aftersales/sessions/{session_id}/messages")
+@router.post("/aftersales/sessions/{session_id}/messages",
+             dependencies=[Depends(require_legacy)])
 def aftersales_message_api(session_id: str, body: AftersalesMessageIn,
                            user_id: str = Depends(current_user_id)) -> dict:
     """推进一轮售后对话。

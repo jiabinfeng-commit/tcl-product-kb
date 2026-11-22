@@ -80,6 +80,56 @@ def cleanup_sessions(days: int | None = None, dry_run: bool = False) -> dict:
             "dry_run": False}
 
 
+# LangGraph 自建的三张检查点表。顺序是「先子表后主表」：三者之间没有外键，
+# 但按依赖方向删，万一以后加了约束也不会被顺序绊住。
+CHECKPOINT_TABLES: tuple[str, ...] = (
+    "checkpoint_writes", "checkpoint_blobs", "checkpoints",
+)
+
+
+def cleanup_checkpoints(dry_run: bool = False) -> dict:
+    """删除没有对应 ``conv_session`` 的 LangGraph 检查点。
+
+    为什么按「孤儿」而不是按时间删：
+        检查点是断点恢复与确认闸门的真相来源，只要会话还活着就不该删；
+        会话一旦被 ``cleanup_sessions`` 按保留期删掉，它的 thread_id 就永远
+        不会再被恢复，此时清理才是安全的。保留期因此由会话清理统一决定，
+        不需要第二套时间口径。
+
+    参数：
+        dry_run  只统计不删除。
+
+    返回：
+        {"available": bool, "dry_run": bool, "deleted": {表名: 行数}}
+        available=False 表示检查点表还没建（未启用 postgres checkpointer），
+        属于正常情况，不当作错误。
+    """
+    report: dict = {"available": True, "dry_run": dry_run, "deleted": {}}
+    try:
+        with pg.connect() as conn, conn.cursor() as cur:
+            # 大表删除可能拖慢同进程的导购/售后查询，先设语句超时。
+            cur.execute("SET LOCAL statement_timeout = '10s'")
+            for table in CHECKPOINT_TABLES:
+                if dry_run:
+                    cur.execute(
+                        f"SELECT count(*) FROM {table} WHERE thread_id NOT IN "
+                        "(SELECT COALESCE(agent_thread_id, id) FROM conv_session)"
+                    )
+                    report["deleted"][table] = int(cur.fetchone()[0])
+                    continue
+                cur.execute(
+                    f"DELETE FROM {table} WHERE thread_id NOT IN "
+                    "(SELECT COALESCE(agent_thread_id, id) FROM conv_session)"
+                )
+                report["deleted"][table] = int(cur.rowcount)
+    except Exception as exc:  # noqa: BLE001 - 表不存在或库不可用时不应阻塞清理任务
+        # UndefinedTable 说明还没启用 postgres checkpointer，属于预期情况；
+        # 其余异常（权限、超时）只告警，下一轮调度会重试。
+        report["available"] = False
+        report["error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
+    return report
+
+
 def _next_run_delay() -> float:
     """距离下一个 03:00 的秒数；已经过点则安排到明天。"""
     now = datetime.now()
@@ -98,6 +148,11 @@ def _loop() -> None:
             cleanup_sessions()
         except Exception as exc:  # noqa: BLE001 - 清理失败不能拖垮服务
             print(f"[warn] 会话清理失败：{type(exc).__name__}: {exc}")
+        # 会话删完后，检查点才可能出现孤儿；两步顺序不能反。
+        try:
+            cleanup_checkpoints()
+        except Exception as exc:  # noqa: BLE001 - 同上
+            print(f"[warn] 检查点清理失败：{type(exc).__name__}: {exc}")
 
 
 def start_scheduler() -> None:

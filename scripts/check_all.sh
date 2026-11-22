@@ -76,6 +76,10 @@ run "有依据生成层" "$PYTHON" scripts/shop_check_narrative.py
 run "MCP 工具服务" "$PYTHON" scripts/shop_check_mcp.py
 run "P10 Agent 图与证据闭包" "$PYTHON" scripts/agent_check_graph.py
 run "P10 断点恢复与确认闸门" "$PYTHON" scripts/agent_check_resume.py
+# 客户端断连后不再推事件，但本轮投影照常落库
+run "P10 断连取消" "$PYTHON" scripts/agent_check_cancel.py
+# 生产关闭兼容层后，旧接口必须 410；核心接口与 Agent 会话必须不受影响
+run "P10 兼容层开关" "$PYTHON" scripts/shop_check_legacy.py
 # 20 条固定剧本算六项指标（成功率 / 工具准确率 / 无依据陈述率 / 步数 / 降级率 / P95）
 run "P10 指标（20 条剧本）" "$PYTHON" scripts/agent_metrics.py
 # 录制 → 回放：证明工具契约与证据闭包在数据变化后仍然成立

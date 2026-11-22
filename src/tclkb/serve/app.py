@@ -120,11 +120,16 @@ def create_app() -> FastAPI:
         get_manager().start()
         # 会话收口：启动时清一次过期会话，再挂每日 03:00 的轻量调度。
         # 清理失败只告警，不能阻塞服务启动。
-        from ..shop.cleanup import cleanup_sessions, start_scheduler
+        from ..shop.cleanup import cleanup_checkpoints, cleanup_sessions, start_scheduler
         try:
             cleanup_sessions()
         except Exception as e:  # noqa: BLE001
             print(f"[warn] 会话清理失败：{e}")
+        # 会话删完后检查点才可能出现孤儿，顺序与调度线程保持一致。
+        try:
+            cleanup_checkpoints()
+        except Exception as e:  # noqa: BLE001
+            print(f"[warn] 检查点清理失败：{e}")
         start_scheduler()
         # P5 订单同样惰性清理：启动时先处理服务停机期间到期的订单。
         # 迁移尚未执行时这里会报列不存在，只告警不阻塞启动。
@@ -252,6 +257,9 @@ def create_app() -> FastAPI:
         回归脚本与排查演示兼容保留；执行器（SQL / 检索）仍是 Agent 与
         商城共用的零件，不要在这里新增编排逻辑。
         """
+        from .legacy import require_legacy
+
+        require_legacy()
         from .pipeline import ask
         t0 = time.time()
         try:

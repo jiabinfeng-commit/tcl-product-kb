@@ -22,7 +22,6 @@
 
 from __future__ import annotations
 
-import json
 import secrets
 import time
 from datetime import date, datetime, timezone
@@ -365,25 +364,22 @@ def commit(pending: dict, *, user_id: str, cart_token: str = "") -> dict:
             return envelope(tool="commit_ticket", ok=True,
                             data={"action": "service_ticket", **existing},
                             started=started)
-        from ..shop import aftersales
+        from ..shop import service_orders
         from ..storage import pg
 
-        order_no = aftersales._ticket_no()  # noqa: SLF001 - 工单号格式只有一处
-        address = json.dumps({"agent_token": token, "source": "agent",
-                              "is_mock": True}, ensure_ascii=False)
+        address = {"agent_token": token, "source": "agent", "is_mock": True}
         with pg.connect() as conn, conn.cursor() as cur:
-            cur.execute("SELECT id FROM crm_profile WHERE user_id=%s", (user_id,))
-            row = cur.fetchone()
-            profile_id = row[0] if row else None
-            cur.execute("""
-                INSERT INTO svc_order (order_no, profile_id, device_id, category_id,
-                                       model, symptom, status, address, is_mock)
-                VALUES (%s, %s, %s, %s, %s, %s, 'new', %s::jsonb, TRUE)
-                RETURNING id
-            """, (order_no, profile_id, pending.get("device_id"),
-                  pending.get("category_id"), pending.get("model"),
-                  pending.get("symptom"), address))
-            order_id = cur.fetchone()[0]
+            written = service_orders.insert_service_order(
+                cur,
+                user_id=user_id,
+                device_id=pending.get("device_id"),
+                category_id=pending.get("category_id"),
+                model=pending.get("model"),
+                symptom=pending.get("symptom") or "",
+                address=address,
+            )
+        order_id = written["ticket_id"]
+        order_no = written["order_no"]
         return envelope(tool="commit_ticket", ok=True, data={
             "action": "service_ticket",
             "ticket_id": order_id,

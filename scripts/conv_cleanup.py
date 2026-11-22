@@ -22,7 +22,11 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from tclkb.shop.cleanup import DEFAULT_RETENTION_DAYS, cleanup_sessions  # noqa: E402
+from tclkb.shop.cleanup import (  # noqa: E402
+    DEFAULT_RETENTION_DAYS,
+    cleanup_checkpoints,
+    cleanup_sessions,
+)
 from tclkb.storage import pg  # noqa: E402
 
 
@@ -36,7 +40,9 @@ def main() -> int:
         parser.error("--days 必须大于 0")
 
     pg.load_env()
-    report = cleanup_sessions(days=args.days, dry_run=args.dry_run)
+    report = {"sessions": cleanup_sessions(days=args.days, dry_run=args.dry_run)}
+    # 会话删完后检查点才可能出现孤儿，顺序不能反。
+    report["checkpoints"] = cleanup_checkpoints(dry_run=args.dry_run)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 

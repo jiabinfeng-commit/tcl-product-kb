@@ -39,7 +39,8 @@ class ConfigError(Exception):
 # ============================================================
 
 # 容器化部署时 settings.yaml 是同一份，但数据库主机名、模型服务地址随环境变化。
-# 这里只允许覆盖「地址类」字段，其余配置仍以 YAML 为准，避免出现两套真相源。
+# 这里只允许覆盖「地址类」字段与部署开关，其余配置仍以 YAML 为准，
+# 避免出现两套真相源。
 # 覆盖在第一次 load_settings() 时生效（函数有 lru_cache，改环境变量需重启进程）。
 _ENV_OVERRIDES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("storage", "postgres", "host"), "TCLKB_PG_HOST"),
@@ -51,6 +52,7 @@ _ENV_OVERRIDES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("models", "embedding", "base_url"), "TCLKB_EMBEDDING_BASE_URL"),
     (("models", "generator", "name"), "TCLKB_GENERATOR_MODEL"),
     (("models", "generator", "base_url"), "TCLKB_GENERATOR_BASE_URL"),
+    (("legacy_api_enabled",), "TCLKB_LEGACY_API"),
 )
 
 

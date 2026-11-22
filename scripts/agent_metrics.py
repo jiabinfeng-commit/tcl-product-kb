@@ -23,7 +23,11 @@
     PYTHONPATH=src python3 scripts/agent_metrics.py            # 离线（check_all 用）
     PYTHONPATH=src python3 scripts/agent_metrics.py --live     # 真实模型（`# 需联网+key`）
     PYTHONPATH=src python3 scripts/agent_metrics.py --json     # 机读版（报告用）
-退出码：0 表示任务成功率 100% 且无依据陈述率为 0，否则 1。
+
+    # 定期真实模型评测：结果落盘并卡 P95，可放进 cron
+    PYTHONPATH=src python3 scripts/agent_metrics.py --live \
+        --out data/reports/agent_live_$(date +%F).json --max-p95-ms 8000
+退出码：0 表示任务成功率 100% 且无依据陈述率为 0（加了 --max-p95-ms 时还要 P95 不超限），否则 1；缺少 API key 时 --live 返回 2。
 
 ⚠️ 两种模式的数字不能混着引用：
     离线（默认）证明「图、工具、校验、预算」这些确定性部分是好的；
@@ -358,10 +362,35 @@ def analyze_live(verbose: bool = True) -> dict:
     return metrics
 
 
+def _arg_value(argv: list[str], flag: str, default: str = "") -> str:
+    """取 ``--flag value`` 的值；缺值返回默认值。"""
+    for index, item in enumerate(argv):
+        if item == flag and index + 1 < len(argv):
+            return argv[index + 1]
+    return default
+
+
 def main(argv: list[str]) -> int:
-    """入口：默认离线；--live 走真实模型；--json 输出机器可读结果。"""
+    """入口：默认离线；--live 走真实模型；--json 输出机器可读结果。
+
+    新增两个只对 --live 有意义的参数，用来支持「定期真实模型评测」：
+        --out PATH      把本次指标写成 JSON，便于和上次结果对比趋势；
+        --max-p95-ms N  可选门禁：端到端 P95 超过 N 毫秒即失败。
+                        默认不启用，因为真实模型延迟有波动，硬门禁容易误报。
+    """
+    import os
+
     live = "--live" in argv
-    metrics = analyze_live(verbose="--json" not in argv) if live else analyze(verbose="--json" not in argv)
+    out = _arg_value(argv, "--out")
+    max_p95 = _arg_value(argv, "--max-p95-ms")
+
+    if live and not os.getenv("DEEPSEEK_API_KEY"):
+        # 提前失败，别跑完 20 条剧本才发现没有 key。
+        print("✘ --live 需要 DEEPSEEK_API_KEY；离线回归请去掉 --live", file=sys.stderr)
+        return 2
+
+    metrics = (analyze_live(verbose="--json" not in argv) if live
+               else analyze(verbose="--json" not in argv))
     if "--json" in argv:
         print(json.dumps(metrics, ensure_ascii=False, indent=2))
     else:
@@ -371,8 +400,22 @@ def main(argv: list[str]) -> int:
                 continue
             print(f"  {key:<12} {value}")
 
+    if out:
+        target = Path(out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(
+            {"mode": "live" if live else "offline", **metrics},
+            ensure_ascii=False, indent=2), encoding="utf-8")
+        if "--json" not in argv:
+            print(f"\n结果已写入：{target}")
+
     # 门禁：离线是严格门禁；真实模型只看成功率与无依据陈述率，其余是观测量。
     ok = metrics["任务成功率"] == 1.0 and metrics["无依据陈述率"] == 0.0
+    if max_p95 and live:
+        limit = float(max_p95)
+        if float(metrics["P95延迟ms"]) > limit:
+            print(f"✘ P95 {metrics['P95延迟ms']}ms 超过门禁 {limit:.0f}ms")
+            ok = False
     print("\n✔ 指标达标" if ok else "\n✘ 指标未达标")
     return 0 if ok else 1
 

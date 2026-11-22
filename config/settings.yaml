@@ -57,6 +57,13 @@ models:
     api_key_env: DEEPSEEK_API_KEY
     timeout: 60
 
+# ---------- 兼容层 ----------
+# P10 已把对话编排统一到 /api/shop/agent。旧接口（/api/ask、/shop/guide、
+# /shop/knowledge、/shop/sessions*、/shop/aftersales/sessions*、/shop/route）
+# 只服务旧回归脚本与深链；设为 false 时这些接口返回 410。
+# 本地默认 true，容器部署由 TCLKB_LEGACY_API=false 覆盖。
+legacy_api_enabled: true
+
 # ---------- Agent（P10：模型驱动工具循环） ----------
 # 预算与开关都在这里，代码里不写魔法数字（docs/31 §5.2、§12）。
 agent:
@@ -69,7 +76,9 @@ agent:
   model_decision: ""
   model_compose: ""
   checkpoint: postgres      # memory（M1）| postgres（M2，需先跑 migrate_p10.py）
-  checkpoint_retention_days: 7   # checkpoint 清理窗口，conv_* 长期保留
+  # 预留字段：检查点按「会话是否仍存在」清理，保留期跟随 conv_session，
+  # 当前不直接读取。保留它避免老配置文件升级时报未知字段。
+  checkpoint_retention_days: 7
 
 # ---------- 检索 ----------
 retrieval:

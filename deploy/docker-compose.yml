@@ -29,6 +29,9 @@ x-app-env: &app-env
   TCLKB_PG_DATABASE: ${TCLKB_PG_DATABASE:-tcl_product}
   TCLKB_PG_USER: ${TCLKB_PG_USER:-rag}
   TCLKB_PG_PASSWORD: ${TCLKB_PG_PASSWORD:?请在 deploy/.env 设置 TCLKB_PG_PASSWORD}
+  # 生产只暴露 Agent 入口；旧编排接口返回 410。旧回归脚本在宿主机跑，
+  # 走 settings.yaml 的默认 true，不受这里影响。
+  TCLKB_LEGACY_API: "false"
   # 容器内的 Ollama 主机名是 compose 服务名，不是 loopback。
   TCLKB_EMBEDDING_PROVIDER: local
   TCLKB_EMBEDDING_MODEL: bge-m3:latest

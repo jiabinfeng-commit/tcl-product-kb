@@ -384,7 +384,8 @@ class AgentConfig(BaseModel):
         model_decision            决策模型名；空串 = 沿用 models.generator
         model_compose             表达模型名；空串 = 沿用 models.generator
         checkpoint                持久化后端：memory（M1）/ postgres（M2）
-        checkpoint_retention_days checkpoint 保留天数，conv_* 不受此限制
+        checkpoint_retention_days 预留字段：当前不直接读取。检查点按「所属会话
+                                  是否仍存在」清理，保留期由 conv_session 统一决定
     """
 
     enabled: bool = True
@@ -400,6 +401,9 @@ class AgentConfig(BaseModel):
 
 class Settings(BaseModel):
     project: dict[str, Any] = Field(default_factory=dict)
+    # 兼容层开关：false 时 /api/ask、/shop/guide 等旧编排接口返回 410。
+    # 默认 true 保证离线回归脚本零改动；容器部署在 compose 里设为 false。
+    legacy_api_enabled: bool = True
     categories_dir: str = "config/categories"
     paths: dict[str, str] = Field(default_factory=dict)
     storage: StorageConfig = Field(default_factory=StorageConfig)

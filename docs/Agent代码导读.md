@@ -318,11 +318,15 @@ pro 延迟高 57%，结论是暂不换；换模型的硬门槛写死为「工具
 ## 十一、已知问题
 
 1. **延迟瓶颈在模型不在图**：每轮 2 次模型调用，P95 11.6 s 未达 8 s 目标。
-   可行动作是合并决策/表达，或给表达层换快模型。
-2. **checkpoint 表没有保留期清理**：配置里有 `checkpoint_retention_days: 7`，
-   但没有清理任务。
+   现在 `agent.model_decision` / `agent.model_compose` 已真正接到模型工厂，
+   可以只给表达层换快模型；是否达标需要 `agent_metrics.py --live --max-p95-ms 8000` 实测。
+2. **checkpoint 保留期由会话清理驱动**：会话按保留期删除后，超过保留期的
+   检查点在每日 03:00 一并清除（`shop/cleanup.py:cleanup_checkpoints`）。
+   会话还在时不会删，避免破坏断点恢复。
 3. **MCP 客户端只能隔离环境运行**：项目锁 `mcp==2.3.0`，
-   适配器要求 `<2.0.0`，同一环境装不下；客户端跑 `.venv-mcp-demo`，两边走 stdio。
+   适配器要求 `<2.0.0`，同一环境装不下；客户端跑 `.venv-mcp-demo`。
+   服务端已支持 `--http`（streamable-http）+ Bearer 鉴权 + 每 IP 限流，
+   远程客户端不必再依赖 stdio。
 
 ---
 

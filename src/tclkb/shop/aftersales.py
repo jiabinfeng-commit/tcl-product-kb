@@ -22,11 +22,9 @@ from __future__ import annotations
 
 import json
 import re
-import secrets
-from datetime import datetime, timezone
 
 from ..storage import pg
-from . import crm, knowledge, narrative, session
+from . import crm, knowledge, narrative, service_orders, session
 # 检索相关性判定与排障内容过滤放在 relevance.py：Agent 的 service 域
 # 也要用同一套闸门，而 knowledge 不能反过来导入 aftersales（会循环）。
 from .relevance import (
@@ -822,11 +820,6 @@ def _advance(cur, user_id: str, message: str, state: dict,
                    "ticket_draft": None, "reported": state.get("reported")}
 
 
-def _ticket_no() -> str:
-    """工单号：SV + UTC 秒级时间 + 6 位随机，避免并发重号。"""
-    return f"SV{datetime.now(timezone.utc):%Y%m%d%H%M%S}{secrets.randbelow(1_000_000):06d}"
-
-
 def confirm_report(session_id: str, user_id: str, confirmed: bool) -> dict:
     """用户显式确认后写 svc_order；重复调用返回已有工单，不重复插入。
 
@@ -857,24 +850,19 @@ def confirm_report(session_id: str, user_id: str, confirmed: bool) -> dict:
             raise TicketStateError("当前没有待确认的报修草稿")
         draft = state["ticket"]
 
-        cur.execute("""
-            SELECT id FROM crm_profile WHERE user_id=%s
-        """, (user_id,))
-        profile_row = cur.fetchone()
-        profile_id = profile_row[0] if profile_row else None
-
-        order_no = _ticket_no()
-        cur.execute("""
-            INSERT INTO svc_order
-                (order_no, profile_id, device_id, category_id, model,
-                 symptom, status, address, is_mock)
-            VALUES (%s, %s, %s, %s, %s, %s, 'new', %s::jsonb, TRUE)
-            RETURNING id, created_at
-        """, (order_no, profile_id, draft.get("device_id"),
-              draft.get("category_id"), draft.get("model"),
-              draft.get("symptom") or "",
-              json.dumps(draft.get("address") or {}, ensure_ascii=False)))
-        ticket_id, created_at = cur.fetchone()
+        written = service_orders.insert_service_order(
+            cur,
+            user_id=user_id,
+            device_id=draft.get("device_id"),
+            category_id=draft.get("category_id"),
+            model=draft.get("model"),
+            symptom=draft.get("symptom") or "",
+            address=draft.get("address") or {},
+        )
+        order_no = written["order_no"]
+        ticket_id = written["ticket_id"]
+        profile_id = written["profile_id"]
+        created_at = written["created_at"]
 
         ticket = {
             "id": ticket_id,

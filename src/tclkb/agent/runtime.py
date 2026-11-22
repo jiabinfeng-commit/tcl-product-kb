@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -45,6 +46,8 @@ class RuntimeConfig:
     recursion_limit: int = 20       # 图递归上限；一个工具步消耗 2 个 superstep
     max_messages: int = 12          # 上下文条数上限
     checkpoint: str = "memory"      # memory | postgres
+    model_decision: str = ""        # 决策模型名；空串沿用 models.generator
+    model_compose: str = ""         # 表达模型名；空串沿用 models.generator
 
 
 def load_runtime_config() -> RuntimeConfig:
@@ -58,7 +61,9 @@ def load_runtime_config() -> RuntimeConfig:
                          turn_timeout=float(agent.turn_timeout),
                          recursion_limit=int(agent.recursion_limit),
                          max_messages=int(agent.max_messages),
-                         checkpoint=str(agent.checkpoint))
+                         checkpoint=str(agent.checkpoint),
+                         model_decision=str(agent.model_decision or ""),
+                         model_compose=str(agent.model_compose or ""))
 
 
 def _dsn() -> str:
@@ -248,10 +253,12 @@ class AgentRuntime:
 
         config = load_runtime_config()
         tools = build_tools()
+        # 决策与表达可以分模型：决策要选得准，表达要写得快。配置为空时
+        # 两者都沿用 models.generator，行为与改造前一致。
         if decide_model is None:
-            decide_model = build_chat_model()
+            decide_model = build_chat_model(config.model_decision)
         if compose_model is None:
-            compose_model = build_chat_model()
+            compose_model = build_chat_model(config.model_compose)
         if checkpointer is None:
             checkpointer = cls._build_checkpointer(config)
 
@@ -375,7 +382,9 @@ class AgentRuntime:
     # ---------------- 一轮对话 ----------------
 
     def iter_turn(self, session_id: str, message: str, user_id: str,
-                  cart_token: str = "") -> Iterator[tuple[str, dict]]:
+                  cart_token: str = "",
+                  cancelled: "threading.Event | None" = None
+                  ) -> Iterator[tuple[str, dict]]:
         """跑一轮，产出 (事件名, 载荷)。
 
         顺序：turn.start → (红线拦截 | 图事件) → answer.delta… → answer.final → turn.end。
@@ -447,24 +456,36 @@ class AgentRuntime:
                 # 用户没说「确认/取消」，或者一边说「算了」一边问了新问题：
                 # 先静默取消旧动作（不发事件），再把这句话当成普通问题跑一轮。
                 # 取消这轮的回答不展示，避免两段回答互相打断。
-                self._run(config, turn_id, user_id, cart_token, resume="cancel")
+                self._run(config, turn_id, user_id, cart_token, resume="cancel",
+                          cancelled=cancelled)
             else:
                 events_out, summary = self._run(config, turn_id, user_id, cart_token,
-                                                resume=decision)
+                                                resume=decision, cancelled=cancelled)
 
         if not events_out:
             # 普通一轮（含「静默取消后重新提问」）：新的用户消息进 state.messages。
             events_out, summary = self._run(config, turn_id, user_id, cart_token,
-                                            message=text)
-
-        for event_name, payload in events_out:
-            yield event_name, payload
+                                            message=text, cancelled=cancelled)
 
         final_answer = summary.get("answer") or ""
         final_observations = summary.get("observations") or []
         final_steps = int(summary.get("steps") or 0)
         final_degraded = bool(summary.get("degraded"))
         final_note = str(summary.get("verify_note") or "")
+
+        # 客户端已经断开：不再推送事件，但投影照常写——用户刷新页面时
+        # 还能看到这一轮的结果，只是当时没有收到。
+        if cancelled is not None and cancelled.is_set():
+            try:
+                self._project(session_id, turn_id, text, final_answer,
+                              final_observations, steps=final_steps,
+                              degraded=final_degraded, confirm=summary.get("confirm"))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[warn] 断连后的会话投影失败：{exc}")
+            return
+
+        for event_name, payload in events_out:
+            yield event_name, payload
 
         for chunk in events.chunk_text(final_answer):
             yield events.ANSWER_DELTA, {"text": chunk}
@@ -494,7 +515,8 @@ class AgentRuntime:
             print(f"[warn] Agent 会话投影失败：{exc}")
 
     def _run(self, config: dict, turn_id: str, user_id: str, cart_token: str,
-             *, message: str = "", resume: str | None = None
+             *, message: str = "", resume: str | None = None,
+             cancelled: "threading.Event | None" = None
              ) -> tuple[list[tuple[str, dict]], dict]:
         """执行图并收集事件，返回 (事件列表, 状态摘要)。
 
@@ -524,16 +546,23 @@ class AgentRuntime:
                       else initial_state(message, user_id=user_id, turn_id=turn_id,
                                          cart_token=cart_token))
         try:
-            for update in self.graph.stream(payload_in, config=config, stream_mode="updates"):
-                for node, payload in (update or {}).items():
-                    if node == "__interrupt__":
-                        # 暂停也会出现在 updates 里；真正的载荷下面从 snapshot 统一读。
-                        continue
-                    out.extend(self._translate(node, payload, observed))
-                    observed = self._count_observations(node, payload, observed)
-                if time.perf_counter() > deadline:
-                    # 软超时：不再等后续节点，直接读当前状态收尾。
-                    break
+            # 开始前就断开：连第一个节点都不跑，模型调用次数为 0。
+            if cancelled is None or not cancelled.is_set():
+                for update in self.graph.stream(payload_in, config=config,
+                                                stream_mode="updates"):
+                    # 执行中断开：模型调用已经在飞，无法撤回；但不再进入后续节点，
+                    # 也不继续执行工具。状态照常可读，下一轮从 checkpointer 继续。
+                    if cancelled is not None and cancelled.is_set():
+                        break
+                    for node, payload in (update or {}).items():
+                        if node == "__interrupt__":
+                            # 暂停也会出现在 updates 里；真正的载荷下面从 snapshot 统一读。
+                            continue
+                        out.extend(self._translate(node, payload, observed))
+                        observed = self._count_observations(node, payload, observed)
+                    if time.perf_counter() > deadline:
+                        # 软超时：不再等后续节点，直接读当前状态收尾。
+                        break
         except GraphRecursionError:
             # 兜底：预算/死循环判断失效时，图递归上限仍能拦住；
             # 此时按当前状态收尾，用户拿到的可能是空正文 → 由调用方兜底话术接住。
@@ -740,29 +769,39 @@ class AgentRuntime:
         """
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
+        # 客户端断开时由本协程置位，worker 在图的下一个节点边界退出。
+        cancel = threading.Event()
 
         def worker() -> None:
             """后台线程：跑同步迭代器，把每条事件塞进队列，最后放哨兵。"""
             try:
-                for event_name, payload in self.iter_turn(session_id, message, user_id,
-                                                          cart_token=cart_token):
+                for event_name, payload in self.iter_turn(
+                        session_id, message, user_id,
+                        cart_token=cart_token, cancelled=cancel):
                     loop.call_soon_threadsafe(queue.put_nowait, (event_name, payload))
             except Exception as exc:  # noqa: BLE001 - 异常要变成 error 事件
-                loop.call_soon_threadsafe(queue.put_nowait, (
-                    events.ERROR,
-                    {"code": "unavailable", "message": f"服务内部错误：{type(exc).__name__}",
-                     "recoverable": True},
-                ))
+                if not cancel.is_set():
+                    loop.call_soon_threadsafe(queue.put_nowait, (
+                        events.ERROR,
+                        {"code": "unavailable",
+                         "message": f"服务内部错误：{type(exc).__name__}",
+                         "recoverable": True},
+                    ))
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
         thread = asyncio.to_thread(worker)
         task = asyncio.ensure_future(thread)
-        while True:
-            item = await queue.get()
-            if item is None:
-                break
-            yield item
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield item
+        finally:
+            # 用户关掉页面或网络断开时，StreamingResponse 会取消这个生成器。
+            # 置位后 worker 不再执行新的图节点；本轮已产生的状态与投影仍保留。
+            cancel.set()
         await task
 
 
