@@ -49,6 +49,28 @@ def _domain_switch(message: str) -> bool:
     return any(word in (message or "") for word in DOMAIN_SWITCH_WORDS)
 
 
+def _clarify_text(message: str) -> str:
+    """一句话里有两个诉求时，返回澄清问句；只有一个返回空串。
+
+    为什么先澄清而不是自己拆开执行：拆成两个域串行需要意图队列、证据归组、
+    两个写操作的闸门排队，复杂度远高于「少打一次字」的收益（docs/04 §5）。
+    澄清只多一轮交互，图结构不变，用户也能明确选择先处理哪个。
+
+    检测复用导购的 ``shop.multi_intent``：连接词 + 第二意图标记，规则保守，
+    「顺便说下预算 3000」这类补充条件不会被当成第二个诉求。
+    """
+    from ..shop import multi_intent
+
+    found = multi_intent.analyze(message)
+    if not found:
+        return ""
+    first = str(found.get("primary") or "").strip()[:30]
+    second = str(found.get("ignored") or "").strip()[:30]
+    if not first or not second:
+        return ""
+    return f"我听到两个诉求：一是「{first}」，二是「{second}」。先处理哪一个？"
+
+
 def _last_user_text(messages: list[AnyMessage]) -> str:
     """取最近一条用户原话；没有就返回空串（首轮异常时用于兜底）。"""
     for message in reversed(messages):
@@ -173,6 +195,11 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
         用户能感知到的延迟；域切换信号用规则判断（宁可多判一次，不能漏判）。
         """
         message = _last_user_text(state.get("messages") or [])
+        # 多意图先澄清：一句话两个诉求时，不猜也不拆，直接问用户先处理哪个。
+        # 这一步在「沿用上一轮域」之前，因为多意图与当前域无关。
+        clarify = _clarify_text(message)
+        if clarify:
+            return {"domain": "chat", "clarify": clarify}
         previous = state.get("domain") or ""
         if previous and not _domain_switch(message):
             return {"domain": previous}
@@ -314,10 +341,13 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
         return tools_node
 
     def direct_node(state: AgentState) -> dict:
-        """固定模板回答：ask_user（追问）与 escalate_to_human（转人工）。
+        """固定模板回答：多意图澄清、ask_user（追问）与 escalate_to_human（转人工）。
 
-        这两种输出都不含事实陈述，所以不进证据校验（docs/31 §8 的例外条款）。
+        这几种输出都不含事实陈述，所以不进证据校验（docs/31 §8 的例外条款）。
         """
+        clarify = str(state.get("clarify") or "")
+        if clarify:
+            return {"answer": clarify, "direct_answer": True}
         text = ""
         for observation in reversed(state.get("observations") or []):
             if not observation.get("ok"):
@@ -524,10 +554,14 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
         这里返回的是「域名」而不是节点名：条件边按映射表把域名翻成入口节点，
         返回节点名会找不到 key（LangGraph 的映射表两边都要对上）。
         """
+        if state.get("clarify"):
+            return "clarify"
         domain = state.get("domain") or "guide"
         return domain if domain in domain_map else "guide"
 
-    builder.add_conditional_edges("router", route_after_router, domain_map)
+    # clarify 复用 direct 节点：它只输出固定话术，不需要工具与证据校验。
+    builder.add_conditional_edges("router", route_after_router,
+                                  {**domain_map, "clarify": "direct"})
     # 确认闸门：interrupt 恢复后执行提交，再由表达节点把结果说清楚。
     builder.add_edge("confirm", "commit")
     builder.add_edge("commit", "compose")

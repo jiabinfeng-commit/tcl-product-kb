@@ -49,6 +49,7 @@ class AgentState(TypedDict, total=False):
         confirmation   用户对 pending_action 的决定：confirm / cancel
         committed      本轮已提交过的动作令牌，重复 resume 不再执行第二次
         confirm_request 暂停那一轮要发给前端的确认卡片（标题 + 问题）
+        clarify        多意图澄清问句；非空时 router 直接走 direct 问答，不进决策循环
     """
 
     # add_messages：相同 id 的消息覆盖而不是重复追加，checkpointer 恢复时才不会出现重影。
@@ -79,6 +80,7 @@ class AgentState(TypedDict, total=False):
     confirmation: str
     committed: list[str]
     confirm_request: dict[str, Any] | None
+    clarify: str
 
 
 def initial_state(message: str, *, user_id: str, turn_id: str, domain: str = "",
@@ -107,4 +109,5 @@ def initial_state(message: str, *, user_id: str, turn_id: str, domain: str = "",
         "confirmation": "",
         "committed": [],
         "confirm_request": None,
+        "clarify": "",
     }

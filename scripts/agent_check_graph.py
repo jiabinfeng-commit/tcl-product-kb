@@ -169,6 +169,33 @@ class TestGraph(unittest.TestCase):
         self.assertEqual(compose.calls, 2, "重写应当只发生一次")
 
 
+class TestClarify(unittest.TestCase):
+    """多意图：先澄清，不猜、不拆、不调模型。"""
+
+    def test_multi_intent_asks_instead_of_guessing(self) -> None:
+        # 两个模型都给空剧本：只要被调用一次，ScriptedChatModel 就会抛错。
+        decide = ScriptedChatModel(responses=[])
+        compose = ScriptedChatModel(responses=[])
+        runtime = build_runtime(decide, compose)
+
+        _, items = run_turn(runtime, "推荐 4000 以内的电视，另外看看洗衣机哪个好")
+
+        final = payload_of(items, events.ANSWER_FINAL)[-1]
+        self.assertIn("先处理哪一个", final["text"])
+        self.assertIn("洗衣机", final["text"])
+        self.assertFalse(final["degraded"], "澄清是固定话术，不应走降级")
+        self.assertFalse(payload_of(items, events.TOOL_CALL), "澄清轮不应调用工具")
+        self.assertEqual(decide.calls, 0)
+        self.assertEqual(compose.calls, 0)
+
+    def test_extra_condition_is_not_multi_intent(self) -> None:
+        # 「顺便说下预算」是补充条件，不是第二个诉求，不能触发澄清。
+        from tclkb.agent.graph import _clarify_text
+
+        self.assertEqual(_clarify_text("推荐电视，顺便说下预算 3000"), "")
+        self.assertIn("先处理哪一个", _clarify_text("推荐电视，另外看看洗衣机哪个好"))
+
+
 class TestDomainGroups(unittest.TestCase):
     """M3 分域工具组：每个域只看自己的工具，且工具总数超过 12 才需要分组。"""
 
