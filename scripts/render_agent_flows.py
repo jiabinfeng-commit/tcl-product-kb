@@ -70,7 +70,7 @@ C_GATE = ("#ffe8e8", "#e08f8f", "#5c2020")     # 确认闸门
 C_NOTE = "#718096"
 
 TITLE = "星澜（XINGLAN）产品知识平台 · Agent 流程图"
-SUBTITLE = "总控 LangGraph 工具循环 + 四个域的典型路径（节点名与代码一致）"
+SUBTITLE = "总控 LangGraph 工具循环 + 四个域的典型路径（多意图先澄清；节点名与代码一致）"
 
 
 class Canvas:
@@ -120,7 +120,7 @@ def main() -> int:
 
     # ---------- 顶部：总控图（总线式布线路，避免斜线交叉） ----------
     spine_start = "用户消息（SSE）"
-    spine_router = "router · 域判定 guide / service / order / chat"
+    spine_router = "router · 多意图澄清 / 域判定 guide / service / order / chat"
     # 第四列只有 plan、没有 tools：chat 域在 DOMAIN_TOOL_NAMES 里是空工具组，
     # 编译器不会生成 tools_chat 节点，plan_chat 判断完直接进 compose。
     domains = [

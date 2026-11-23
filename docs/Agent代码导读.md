@@ -54,9 +54,9 @@
 
 完整拓扑（含 `__start__` / `__end__` 两个虚拟节点，共 16 个）：
 
-![LangGraph 完整状态图](assets/graph-full.svg)
+![Agent 总控与四域流程图](assets/agent-flows.svg)
 
-- 源图：`docs/assets/graph-full.svg`，位图：`docs/assets/graph-full.png`
+- 源图：`docs/assets/agent-flows.svg`，位图：`docs/assets/agent-flows.png`（由 `scripts/render_agent_flows.py` 生成）
 - 节点与边已用 `build_graph().get_graph()` 的导出结果逐条核对（16 个节点 / 29 条边），不是手抄
 - 边按语义分色：域判定（蓝）、工具循环（绿）、写操作/收尾（橙）、重写/降级（红虚线）、主链（灰）
 
@@ -308,7 +308,7 @@ checkpointer（thread_id） ──单向派生──▶ conv_session / conv_mess
 无依据陈述率 0%、平均步数 0.96、降级率 4%、P95 ≈ 1.2 s（不含模型）。
 
 **真实模型实跑**（20 剧本/25 轮）：成功率 100%、域判定 100%、闸门判定 100%、
-无依据陈述率 0%、工具覆盖 94.7%、平均步数 1.16、降级率 0%、P95 11.6 s。
+无依据陈述率 0%、工具覆盖 89.5–94.7%、平均步数 1.16–1.2、降级率 0%、P95 11.6–15.0 s（两次实测）。
 
 **模型选型**：`deepseek-flash` vs `deepseek-v4-pro` 精度打平（9/10、4/5），
 pro 延迟高 57%，结论是暂不换；换模型的硬门槛写死为「工具选错率 > 10%」。
@@ -317,7 +317,7 @@ pro 延迟高 57%，结论是暂不换；换模型的硬门槛写死为「工具
 
 ## 十一、已知问题
 
-1. **延迟瓶颈在模型不在图**：每轮 2 次模型调用，P95 11.6 s 未达 8 s 目标。
+1. **延迟瓶颈在模型不在图**：每轮 2 次模型调用，P95 两次实测 11.6–15.0 s，未达 8 s 目标。
    现在 `agent.model_decision` / `agent.model_compose` 已真正接到模型工厂，
    可以只给表达层换快模型；是否达标需要 `agent_metrics.py --live --max-p95-ms 8000` 实测。
 2. **checkpoint 保留期由会话清理驱动**：会话按保留期删除后，超过保留期的
@@ -526,4 +526,4 @@ PYTHONPATH=src python3 scripts/agent_replay.py selfcheck
 | 怎么防死循环 | 同工具同参数两次 + recursion_limit + 软超时 | `graph.py:223`、`runtime.py:534` |
 | 上下文太长怎么办 | 12 条上限，在 HumanMessage 边界切，确定性摘要 | `graph.py:92` |
 | 怎么评测 | 固定剧本 + 六项指标 + 录制回放，同一数据源 | `agent_scenarios.py`、`agent_metrics.py` |
-| 延迟多少 | 离线 P95 1.2s；真实模型 P95 11.6s，瓶颈在模型 | `docs/33` |
+| 延迟多少 | 离线 P95 1.2s；真实模型 P95 11.6–15.0s，瓶颈在模型 | `docs/02` §11.3 |
