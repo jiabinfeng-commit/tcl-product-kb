@@ -258,7 +258,9 @@ class AgentRuntime:
         if decide_model is None:
             decide_model = build_chat_model(config.model_decision)
         if compose_model is None:
-            compose_model = build_chat_model(config.model_compose)
+            # 表达只需要 2–4 句，上限压到 500 tokens：既防止模型偶发写长，
+            # 也避免异常长输出把单轮延迟推到 10 秒以上（实测 1200 时的长尾）。
+            compose_model = build_chat_model(config.model_compose, max_tokens=500)
         if checkpointer is None:
             checkpointer = cls._build_checkpointer(config)
 

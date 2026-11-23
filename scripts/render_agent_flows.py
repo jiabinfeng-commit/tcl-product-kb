@@ -129,7 +129,7 @@ def main() -> int:
         ("plan_order", "tools_order"),
         ("plan_chat（无工具）", None),
     ]
-    compose_label = "compose · 组织语言（带引用）"
+    compose_label = "compose · 重写/组织语言（可选）"
     verify_label = "verify · 证据闭包校验"
     tails = ["fallback · 确定性降级", "END"]
     gate = ["confirm · 等用户确认", "commit · 落库（订单/工单）"]

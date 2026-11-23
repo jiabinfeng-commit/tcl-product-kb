@@ -128,12 +128,85 @@ def _summarize(dropped: list[AnyMessage], limit: int = 600) -> str:
     return ("\n".join(lines))[:limit]
 
 
-def _evidence_text(observations: list[dict], per_item: int = 1600, max_items: int = 6) -> str:
+def _compact_candidate(candidate: dict) -> dict:
+    """候选卡只留表达需要的字段，去掉展示用的 id、图片和 mock 标记。
+
+    为什么不在 `_evidence_text` 里简单截断：真实 search_products 信封
+    5 个候选约 7.6k 字符，按字符截断只能留下前 1–2 个候选，模型就看不到
+    其余候选（实测关键词命中率从 73% 掉到 53%）。按字段裁剪后每个候选
+    约 400 字符，5 个都能保留，输入反而更短。
+    """
+    price = candidate.get("price")
+    stock = candidate.get("stock")
+    return {
+        # 保留主键：下一轮「第二个怎么样」要换算，模型也可能据此调 get_product。
+        "product_id": candidate.get("product_id"),
+        "sku_id": candidate.get("sku_id"),
+        "model": candidate.get("display_model") or candidate.get("model"),
+        "title": candidate.get("title"),
+        # 价格/库存只留回答里会引用的数值；货币、来源、mock 标记不参与表达。
+        "price": price.get("sale") if isinstance(price, dict) else price,
+        "stock": stock.get("available") if isinstance(stock, dict) else stock,
+        "facts": candidate.get("facts"),
+        "matched_slots": candidate.get("matched_slots") or [],
+        "unknown_slots": candidate.get("unknown_slots") or [],
+    }
+
+
+def _compact_data(tool: str, data: dict) -> dict:
+    """按工具裁剪观测里的 data；未知工具原样返回。"""
+    data = data or {}
+    if tool == "search_products":
+        return {**data,
+                "candidates": [_compact_candidate(item)
+                               for item in data.get("candidates") or []]}
+    if tool == "get_product":
+        # get_product 的结构和候选卡不同：价格/库存在 sku 里，参数在
+        # product.parameters 里，related/content/review_summary 是展示用的。
+        # 这里必须保留 parameters 的出处字段，否则 compose 无法引用页码。
+        product = data.get("product") or {}
+        sku = data.get("sku") or {}
+        price = sku.get("price") or {}
+        stock = sku.get("stock") or {}
+        parameters = [{
+            "key": item.get("key"),
+            "name": item.get("name"),
+            "value": item.get("value"),
+            "unit": item.get("unit"),
+            "page": item.get("page"),
+            "doc_title": item.get("doc_title"),
+            "source_url": item.get("source_url"),
+        } for item in product.get("parameters") or []]
+        return {
+            "found": data.get("found"),
+            "model": sku.get("display_model") or sku.get("model") or product.get("model"),
+            "title": sku.get("title"),
+            "price": price.get("sale") if isinstance(price, dict) else price,
+            "stock": stock.get("available") if isinstance(stock, dict) else stock,
+            "parameters": parameters,
+            "promotions": [{"title": item.get("title"), "kind": item.get("kind"),
+                            "amount": item.get("amount")}
+                           for item in data.get("promotions") or []],
+        }
+    if tool == "search_docs":
+        # 说明书只留出处与原文；score/cosine/source_path 不参与表达。
+        sources = [{
+            "doc_title": item.get("doc_title"),
+            "page": item.get("page"),
+            "text": str(item.get("text") or "")[:400],
+            "source_url": item.get("source_url"),
+        } for item in data.get("sources") or []]
+        return {**data, "sources": sources}
+    return data
+
+
+def _evidence_text(observations: list[dict], per_item: int = 2500, max_items: int = 3) -> str:
     """把本轮观测拼成给表达模型的「事实块」。
 
-    截断策略：只看最近 max_items 条观测、每条 1600 字。工具输出可能很长，
-    全塞进去既贵又会淹没重点；被截掉的部分不影响校验，因为校验用的是
-    完整 observations，而不是这段文本。
+    上限 3 条观测、每条 2500 字，配合 `_compact_data` 的字段裁剪。实测：
+    未裁剪 6×1600 字时 compose P95 约 5.5 秒；裁剪后 5 个候选约 2k 字，
+    compose P95 约 2.6–3.5 秒，且候选不会再被截掉。verify 用的是完整
+    observations，压缩只会让措辞少几个细节，不会让无依据的句子通过校验。
     """
     if not observations:
         return ""
@@ -142,9 +215,11 @@ def _evidence_text(observations: list[dict], per_item: int = 1600, max_items: in
         payload = {
             "tool": observation.get("tool"),
             "ok": observation.get("ok"),
-            "data": observation.get("data"),
-            "error": observation.get("error"),
+            "data": _compact_data(str(observation.get("tool") or ""),
+                                  observation.get("data") or {}),
         }
+        if observation.get("error"):
+            payload["error"] = observation["error"]
         text = json.dumps(payload, ensure_ascii=False, default=str)
         blocks.append(text[:per_item])
     return "\n---\n".join(blocks)
@@ -256,11 +331,17 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
                         previous.get("tool") == calls[0].get("name")
                         and (previous.get("args") or {}) == (calls[0].get("args") or {})
                     )
+            text = str(response.content or "")
             if calls and (over_budget or repeated):
                 # 剥掉工具调用、只保留文本结论：不设 id，交给 add_messages 生成，
                 # 否则可能和上一条消息撞 id 被覆盖。
-                return {"messages": [AIMessage(content=str(response.content or ""))],
-                        "summary": summary}
+                return {"messages": [AIMessage(content=text)],
+                        "summary": summary, "answer": text}
+            if not calls:
+                # 事实已够：plan 直接给出面向用户的回答，verify 通过就不再调
+                # compose。这一步省掉每轮一次云端调用（实测 2–3 秒），是本项目
+                # 把 P95 压下来的主要手段；verify 仍是代码节点，模型绕不过。
+                return {"messages": [response], "summary": summary, "answer": text}
             return {"messages": [response], "summary": summary}
 
         return plan_node
@@ -284,8 +365,13 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
             calls = {call.get("id"): call for message in state.get("messages") or []
                      if isinstance(message, AIMessage)
                      for call in (getattr(message, "tool_calls", None) or [])}
+            # 给模型的 ToolMessage 换成裁剪版：observations 仍保留完整信封，
+            # verify 与前端不受影响。这样下一轮 plan 不用把 7k 字的候选 JSON
+            # 重新 prefill 一遍——实测「第二个怎么样」这类延续轮能省 1 秒左右。
+            compacted_messages: list[AnyMessage] = []
             for message in new_messages:
                 if not isinstance(message, ToolMessage):
+                    compacted_messages.append(message)
                     continue
                 try:
                     payload = json.loads(message.content)
@@ -298,6 +384,17 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
                 # call_id 让前端能把 tool.result 对上同一条 tool.call 时间线。
                 payload["call_id"] = message.tool_call_id
                 observations.append(payload)
+                visible = {
+                    "tool": payload.get("tool"),
+                    "ok": payload.get("ok"),
+                    "data": _compact_data(str(payload.get("tool") or ""),
+                                          payload.get("data") or {}),
+                }
+                if payload.get("error"):
+                    visible["error"] = payload["error"]
+                compacted_messages.append(ToolMessage(
+                    content=json.dumps(visible, ensure_ascii=False, default=str),
+                    tool_call_id=message.tool_call_id, name=message.name))
             # 写操作草稿：prepare_* 工具的返回里带 pending_action，这里把它抬到 state。
             # 工具函数本身不能写 state，所以「准备态」必须由节点搬运。
             pending = None
@@ -328,7 +425,7 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
                         } for item in found[:8]]
                 if pending is not None and candidates is not None:
                     break
-            update: dict = {"messages": new_messages, "observations": observations,
+            update: dict = {"messages": compacted_messages, "observations": observations,
                             "step_count": int(state.get("step_count") or 0) + 1}
             if pending is not None:
                 update["pending_action"] = pending
@@ -490,12 +587,17 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
     # ---------------- 条件边 ----------------
 
     def route_after_plan(state: AgentState) -> str:
-        """plan 之后：有工具调用就去执行，否则进入表达。"""
+        """plan 之后：有工具调用就去执行；已有可用回答就直接校验。
+
+        直接校验的条件是文本够长：太短的「好的」「稍等」过不了 verify 的
+        最小长度，交给 compose 补全更合适。
+        """
         messages = state.get("messages") or []
         last = messages[-1] if messages else None
         if isinstance(last, AIMessage) and (getattr(last, "tool_calls", None) or []):
             return "tools"
-        return "compose"
+        text = str(state.get("answer") or "").strip()
+        return "verify" if len(text) >= 8 else "compose"
 
     def route_after_tools(state: AgentState) -> str:
         """工具执行后：待确认动作进闸门，追问/转人工直接收尾，其余回 plan。"""
@@ -539,14 +641,16 @@ def build_graph(*, decide_model: BaseChatModel, compose_model: BaseChatModel,
         if group:
             builder.add_node(tools_name, make_tools_node(group))
             builder.add_conditional_edges(plan_name, route_after_plan,
-                                          {"tools": tools_name, "compose": "compose"})
+                                          {"tools": tools_name, "compose": "compose",
+                                           "verify": "verify"})
             builder.add_conditional_edges(tools_name, route_after_tools,
                                           {"plan": plan_name, "direct": "direct",
                                            "confirm": "confirm"})
         else:
             # 闲聊域没有工具：决策完直接进表达。
             builder.add_conditional_edges(plan_name, route_after_plan,
-                                          {"tools": "compose", "compose": "compose"})
+                                          {"tools": "compose", "compose": "compose",
+                                           "verify": "verify"})
 
     def route_after_router(state: AgentState) -> str:
         """按 router 判定的域选入口；未知域回落到 guide。

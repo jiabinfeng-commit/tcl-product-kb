@@ -43,5 +43,8 @@ def build_chat_model(name: str = "", *, temperature: float = 0.1,
         # DeepSeek 与 OpenAI 的 chat/completions 兼容；关掉流式，由 compose 节点
         # 统一缓冲后再发给前端（先校验后发送，见 docs/31 §10）。
         streaming=False,
-        max_retries=1,
+        # 不做自动重试：单次调用偶发慢时，重试会把该轮延迟直接翻倍，
+        # 把 P95 推到 10 秒以上。失败交给图里的 fallback，用户仍能拿到
+        # 一句正确但机械的回答（degraded=true），比干等更可控。
+        max_retries=0,
     )

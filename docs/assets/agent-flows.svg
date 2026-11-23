@@ -32,8 +32,8 @@
 <rect x="272.0" y="288.0" width="99.0" height="38" rx="7" fill="#fff8e1" stroke="#e0c060"/>
 <text x="321.5" y="307.0" font-size="11" fill="#4a3800" font-weight="600" text-anchor="middle" dominant-baseline="central">tools_order</text>
 <line x1="380.0" y1="307.0" x2="380.0" y2="247.0" stroke="#8fbf94" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#a)"/>
-<rect x="171.5" y="358.0" width="219.0" height="38" rx="7" fill="#e8f5e9" stroke="#8fbf94"/>
-<text x="281.0" y="377.0" font-size="12" fill="#1f3d24" font-weight="600" text-anchor="middle" dominant-baseline="central">compose · 组织语言（带引用）</text>
+<rect x="162.5" y="358.0" width="237.0" height="38" rx="7" fill="#e8f5e9" stroke="#8fbf94"/>
+<text x="281.0" y="377.0" font-size="12" fill="#1f3d24" font-weight="600" text-anchor="middle" dominant-baseline="central">compose · 重写/组织语言（可选）</text>
 <line x1="71.5" y1="326.0" x2="71.5" y2="340.0" stroke="#4a5568" stroke-width="1.4" marker-end="url(#a)"/>
 <line x1="196.5" y1="326.0" x2="196.5" y2="340.0" stroke="#4a5568" stroke-width="1.4" marker-end="url(#a)"/>
 <line x1="321.5" y1="326.0" x2="321.5" y2="340.0" stroke="#4a5568" stroke-width="1.4" marker-end="url(#a)"/>
@@ -45,7 +45,7 @@
 <rect x="200.0" y="422.0" width="162.0" height="38" rx="7" fill="#e8f5e9" stroke="#8fbf94"/>
 <text x="281.0" y="441.0" font-size="12" fill="#1f3d24" font-weight="600" text-anchor="middle" dominant-baseline="central">verify · 证据闭包校验</text>
 <line x1="281.0" y1="396.0" x2="281.0" y2="418.0" stroke="#4a5568" stroke-width="1.4" marker-end="url(#a)"/>
-<polyline points="200.0,441.0 178.0,441.0 178.0,377.0 169.5,377.0" fill="none" stroke="#b04141" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<polyline points="200.0,441.0 178.0,441.0 178.0,377.0 160.5,377.0" fill="none" stroke="#b04141" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#a)"/>
 <text x="172.0" y="409.0" font-size="9.5" fill="#b04141" text-anchor="end" dominant-baseline="central">第 1 次失败：重写</text>
 <rect x="149.0" y="490.0" width="152.0" height="38" rx="7" fill="#eef2f7" stroke="#a9b6c7"/>
 <text x="225.0" y="509.0" font-size="11" fill="#2d3748" font-weight="600" text-anchor="middle" dominant-baseline="central">fallback · 确定性降级</text>
@@ -68,8 +68,8 @@
 <text x="590.0" y="339.0" font-size="9.5" fill="#718096" text-anchor="start" dominant-baseline="central">pending_action</text>
 <text x="716.0" y="340.0" font-size="10" fill="#a04545" text-anchor="middle" dominant-baseline="central">写操作必须过闸门</text>
 <line x1="716.0" y1="390.0" x2="716.0" y2="412.0" stroke="#4a5568" stroke-width="1.4" marker-end="url(#a)"/>
-<path d="M596.0,435.0 H416.5 V377.0 H392.5" fill="none" stroke="#4a5568" stroke-width="1.4" marker-end="url(#a)"/>
-<text x="422.5" y="425.0" font-size="9.5" fill="#718096" text-anchor="start" dominant-baseline="central">确认后回 compose</text>
+<path d="M596.0,435.0 H425.5 V377.0 H401.5" fill="none" stroke="#4a5568" stroke-width="1.4" marker-end="url(#a)"/>
+<text x="431.5" y="425.0" font-size="9.5" fill="#718096" text-anchor="start" dominant-baseline="central">确认后回 compose</text>
 <text x="716.0" y="492.0" font-size="9.5" fill="#a04545" text-anchor="middle" dominant-baseline="central">interrupt + Postgres checkpointer，可断点恢复</text>
 <text x="834.0" y="510.0" font-size="9.5" fill="#718096" text-anchor="end" dominant-baseline="central">三个业务域的 tools_* 同构，direct / confirm 出口只画一次</text>
 <text x="429.0" y="562.0" font-size="14" fill="#1a202c" font-weight="600" text-anchor="middle" dominant-baseline="central">四个域的典型路径</text>
